@@ -27,7 +27,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          $paths=@('research/no11-morning-master-20261103/Start-No11OneClick.ps1','research/no11-morning-master-20261103/Start-No11PreopenStandby.ps1','research/no12-prebuy-causal-runtime-20261011/windows/Run-No11ReceivedSessionOperatorLive.ps1')
+          $paths=@('research/no11-morning-master-20261103/Start-No11OneClick.ps1','research/no11-morning-master-20261103/Start-No11PreopenStandby.ps1','research/no12-prebuy-causal-runtime-20261011/windows/Run-No11ReceivedSessionOperatorLive.ps1','research/no12-prebuy-causal-runtime-20261011/windows/Start-No11UnifiedLauncher.ps1')
           foreach($path in $paths){
             $tok=$null;$err=$null
             [void][Management.Automation.Language.Parser]::ParseFile($path,[ref]$tok,[ref]$err)

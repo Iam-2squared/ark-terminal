@@ -22,7 +22,7 @@ UI_CLOSE = r"""$form.Add_FormClosing({
   $started=Join-Path $store ('TRADE-'+$closeDay+'.launch.json')
   if($script:closeTradeRequested -or (Test-Path -LiteralPath $queued) -or (Test-Path -LiteralPath $started)){
    $answer=[System.Windows.Forms.MessageBox]::Show(
-    'Stop Ark for this session? Outstanding orders and holdings are NOT cancelled or sold. Check Market Speed II. Same-day restart requires separate recovery.',
+    (-join [char[]]@(0x41,0x52,0x4b,0x3092,0x505c,0x6b62,0x3057,0x307e,0x3059,0x304b,0xff1f,0x20,0x767a,0x6ce8,0x6e08,0x307f,0x306e,0x6ce8,0x6587,0x30fb,0x4fdd,0x6709,0x682a,0x306f,0x81ea,0x52d5,0x3067,0x53d6,0x308a,0x6d88,0x3057,0x30fb,0x58f2,0x5374,0x3057,0x307e,0x305b,0x3093,0x3002)),
     'ARK - STOP REQUEST',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning)
    if($answer -ne [System.Windows.Forms.DialogResult]::Yes){$eventArgs.Cancel=$true;return}
    $stopPath=Join-Path $store ('WINDOW-CLOSE-'+$closeDay+'.stop')
@@ -55,32 +55,44 @@ if(-not $PreflightOnly -and $env:ARK_NO11_DETACHED_OPERATOR -cne '1'){
  exit $sv.ExitCode
 }
 """
-STOP_DISPLAY = r"""  # Read-only status; no new resume permission.
+STOP_DISPLAY = r"""  # Read-only stop evidence cannot authorize a resume.
   $closeInfo=Join-Path $PSScriptRoot 'no11_window_close_display.py'
-  if(Test-Path -LiteralPath $closeInfo -PathType Leaf){
-   $closeLines=@(& $python -B -X utf8 $closeInfo --store $store)
-   if($LASTEXITCODE -ne 0 -or $closeLines.Count -ne 1){throw 'WINDOW_CLOSE_STATUS_UNVERIFIED'}
-   $closeState=$closeLines[0]
-   if($closeState -ne 'NONE'){
-    $trading=$closeState
-    $recovery='Same-day restart: review required'
-    $preopen=$false
-    $s.canRequestTrade=$false
+  Need (Test-Path -LiteralPath $closeInfo -PathType Leaf) 'WINDOW_CLOSE_DISPLAY_MISSING'
+  $closeLines=@(& $python -B -X utf8 $closeInfo --store $store)
+  if($LASTEXITCODE -ne 0 -or $closeLines.Count -ne 1){throw 'WINDOW_CLOSE_STATUS_UNVERIFIED'}
+  $closeState=$closeLines[0]
+  if($closeState -ne 'NONE'){
+   $status.Text=$closeState+[Environment]::NewLine+$status.Text
+   $trade.Enabled=$false
+   if(Get-Variable disabledTradeOverlay -ErrorAction SilentlyContinue){
+    $disabledTradeOverlay.Text=$closeState
    }
   }
 """
+STANDBY_ACK = r""" if(Test-Path -LiteralPath $arkCloseLatch){
+  if((-not (Test-Path -LiteralPath $claim)) -and (-not (Test-Path -LiteralPath $tradeMarker))){
+   $ack=Join-Path $store ('WINDOW-CLOSE-'+$arkCloseDay+'.standby-stopped')
+   if(-not (Test-Path -LiteralPath $ack)){
+    $f=[IO.File]::Open($ack,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{$data=[Text.Encoding]::ASCII.GetBytes('STOPPED_BEFORE_CLAIM'+[char]10);$f.Write($data,0,$data.Length);$f.Flush($true)}finally{$f.Dispose()}
+   }
+  }
+  Write-Host 'NO11_PREOPEN_STANDBY=STOP_REQUESTED_NO_RETRY'
+  exit 0
+ }
+"""
 EDITS = {
  UI: (
-  ("  $status.Text=(\'SESSION     \'", STOP_DISPLAY + "  $status.Text=(\'SESSION     \'"),
-  ("$trade.Add_Click({", "$script:closeTradeRequested=$false\n$trade.Add_Click({"),
+  ("  $review.Enabled=($s.PSObject.Properties.Name -contains 'runHealth' -and $s.runHealth.state -ne 'NO_RUN_POINTER')\n", "  $review.Enabled=($s.PSObject.Properties.Name -contains 'runHealth' -and $s.runHealth.state -ne 'NO_RUN_POINTER')\n" + STOP_DISPLAY),
+  ("$trade.Add_Click({", "$script:closeTradeRequested=$false\n$trade.Add_Click({\n" + PS_LATCH + " if(Test-Path -LiteralPath $arkCloseLatch){RefreshUi;return}"),
   ("  $id=StartOriginal 'Trade'", "  $script:closeTradeRequested=$true\n  $id=StartOriginal 'Trade'"),
   ("$form.Add_FormClosed({$timer.Stop()})", UI_CLOSE + "$form.Add_FormClosed({$timer.Stop()})"),
  ),
  STANDBY: (
   ("$now=Clock\n", PS_LATCH + "$now=Clock\n"),
   (" if($Mode -eq 'Arm'){\n", " if($Mode -eq 'Arm'){\n  Need (-not (Test-Path -LiteralPath $arkCloseLatch)) 'WINDOW_CLOSE_STOP_LATCHED'\n"),
-  ("  Start-Sleep -Milliseconds 500\n", STANDBY_CHECK + "  Start-Sleep -Milliseconds 500\n"),
-  (" $launchClock=Clock\n", STANDBY_CHECK + " $launchClock=Clock\n"),
+  ("  Start-Sleep -Milliseconds 500\n", STANDBY_ACK + "  Start-Sleep -Milliseconds 500\n"),
+  (" $launchClock=Clock\n", STANDBY_ACK + " $launchClock=Clock\n"),
   (" $native=Start-Process -FilePath", STANDBY_CHECK + " $native=Start-Process -FilePath"),
  ),
  NATIVE: (

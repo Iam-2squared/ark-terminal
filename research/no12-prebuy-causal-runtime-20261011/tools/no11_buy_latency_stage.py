@@ -20,7 +20,13 @@ def staged_source(name, source=None):
     if source is None:
         source = (HERE / name).read_text(encoding="utf-8")
     source = source.replace("\r\n", "\n")
-    if blob(source) != rule["blob"]:
+    # Reviewed installed runtime variant (operator diff, 2026-11-29):
+    # RSS funding, fee-course validation and recheck_exit are retained.
+    # This is an additional exact source pin, not a general anchor-only patch.
+    allowed = {rule["blob"]}
+    if name == "no11_broker_execution_service.py":
+        allowed.add("836e7a3e8065ceadd5cb7089b743ef71a66c2c14")
+    if blob(source) not in allowed:
         raise ValueError("NO11_BUY_LATENCY_ORIGINAL_PIN_MISMATCH: " + name)
     for old, new in rule["replacements"]:
         if source.count(old) != 1:

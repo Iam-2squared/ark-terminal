@@ -30,9 +30,10 @@ class SourceMigration(unittest.TestCase):
         self.assertNotEqual(before, after)
         txt = after.decode("utf-8-sig")
         self.assertIn("IsArmWindow", txt)
-        self.assertIn("$t.ToString('HH:mm:ss') -ge '00:00:00'", txt)
+        self.assertIn("$t.ToString('HH:mm:ss') -ge '06:00:00'", txt)
         self.assertIn("$t.ToString('HH:mm:ss') -lt '09:00:00'", txt)
-        self.assertIn("'SELFTEST_MIDNIGHT'", txt)
+        self.assertIn("'SELFTEST_BEFORE_0600'", txt)
+        self.assertIn("'SELFTEST_0600'", txt)
         self.assertIn("'SELFTEST_EARLY'", txt)
         self.assertIn("IsLaunchWindow $launchClock", txt)
         self.assertIn("$t.ToString('HH:mm:ss') -ge '09:00:00'", txt)
@@ -49,7 +50,7 @@ class SourceMigration(unittest.TestCase):
         before = raw("Start-No11OneClick.ps1")
         after = a.ui(before)
         old, new = (x.decode("utf-8-sig") for x in (before, after))
-        self.assertIn("    $now.ToString('HH:mm:ss') -lt '00:00:00' -or", new)
+        self.assertIn("    $now.ToString('HH:mm:ss') -lt '06:00:00' -or", new)
         self.assertIn("    $now.ToString('HH:mm:ss') -ge '09:00:00'", new)
         self.assertIn("$s.sessionDate -cne $now.ToString('yyyy-MM-dd')", new)
         self.assertIn("$s.mode -cne 'OUTSIDE_ENTRY_WINDOW'", new)
@@ -84,7 +85,7 @@ class SourceMigration(unittest.TestCase):
                     "nonce": "a" * 32, "sameDayExplicitOrderApproval": True,
                     "tradeLaunchedAtArm": False, "orderTransmissionAtArm": False,
                 }
-            for time in ("00:00:00", "05:20:00", "08:29:59", "08:59:59"):
+            for time in ("06:00:00", "06:00:01", "08:29:59", "08:59:59"):
                 with self.subTest(time=time):
                     (store / name).write_text(
                         json.dumps(receipt(DAY + "T" + time + "+09:00")),
@@ -92,6 +93,9 @@ class SourceMigration(unittest.TestCase):
                     now = datetime.fromisoformat(DAY + "T08:59:59+09:00")
                     r = mod.reservation(store, DAY, now)
                     self.assertEqual(r["state"], "RESERVED_RECORD")
+            for time in ("00:00:00", "05:59:59"):
+                (store / name).write_text(json.dumps(receipt(DAY + "T" + time + "+09:00")))
+                self.assertEqual(mod.reservation(store, DAY, now)["state"], "UNVERIFIED")
             # Unlike the old status UI, a valid early reservation is displayed.
             now = datetime.fromisoformat(DAY + "T07:00:00+09:00")
             (store / name).write_text(json.dumps(receipt(DAY + "T06:00:00+09:00")))

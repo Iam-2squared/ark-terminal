@@ -4,16 +4,22 @@ import argparse
 import json
 from pathlib import Path
 import re
+from no11_window_resume_gate import eligible
 
-def inspect(store, day):
+def inspect(store, day, at=None):
     store = Path(store)
     prefix = "WINDOW-CLOSE-" + day
+    initial = prefix
+    permit = store / (prefix + ".resume.json")
+    resumed = permit.exists() or permit.is_symlink()
+    if resumed:
+        prefix += ".resume"
     stop = store / (prefix + ".stop")
     if not stop.exists() and not stop.is_symlink():
-        return "NONE"
+        return "RESUME REQUESTED / CHECK LIVE STATUS" if resumed else "NONE"
     if stop.is_symlink() or not stop.is_file() or stop.read_bytes() != b"STOP\n":
         return "STOP UNVERIFIED"
-    receipts = sorted(store.glob(prefix + "-*.result.json"))
+    receipts = sorted(f for f in store.glob(prefix + "-*.result.json") if re.fullmatch(re.escape(prefix)+r"-[a-f0-9]{32}\.result\.json",f.name))
     if receipts:
         if len(receipts) != 1:
             return "STOP UNVERIFIED"
@@ -31,7 +37,13 @@ def inspect(store, day):
                 or r.get("resumeAuthorized") is not False):
             return "STOP UNVERIFIED"
         if r.get("stopConfirmed") is True and type(r.get("exitCode")) is int and r["exitCode"] == 0:
-            return "STOPPED / RESUME CHECK REQUIRED"
+            if resumed:
+                return "STOPPED / RESUME LIMIT REACHED"
+            try:
+                eligible(store, day, at or datetime.now(timezone(timedelta(hours=9))))
+                return "RESUME AVAILABLE"
+            except (OSError, ValueError, TypeError, KeyError, IndexError):
+                return "STOPPED / RESUME CHECK REQUIRED"
         return "STOP UNVERIFIED"
     ack = store / (prefix + ".standby-stopped")
     if ack.exists() or ack.is_symlink():

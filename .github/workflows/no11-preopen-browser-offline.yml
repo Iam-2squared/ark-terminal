@@ -1,0 +1,32 @@
+name: No11 reservation browser offline
+on:
+  push:
+    branches: [fix/no11-reserved-web-open-20261129]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Offline tests
+        run: python -B -m unittest discover -s research/no11-morning-master-20261103 -p test_ark_browser_preopen.py -v
+      - name: Windows parse of patched UI
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $root='research/no11-morning-master-20261103'
+          python -B -c "import sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); import ark_browser_preopen as p,no11_anytime_preopen as w; f=Path(sys.argv[1])/p.UI; f.write_bytes(p.patch(w.ui(f.read_bytes())))" $root
+          if($LASTEXITCODE -ne 0){throw 'PATCH_FAILED'}
+          $tok=$null;$err=$null
+          [void][Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'Start-No11OneClick.ps1'),[ref]$tok,[ref]$err)
+          if(@($err).Count){throw 'POWERSHELL_PARSE_FAILED'}
+          'ORDER_TRANSMISSION=False'

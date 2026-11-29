@@ -1,4 +1,4 @@
-"""Offline, source-pinned widening of same-day standby to 00:00–08:59 JST.
+"""Offline, source-pinned widening of same-day standby to 06:00–08:59 JST.
 
 DO NOT directly edit installed OneClick/Display sidecars: the existing V2,
 overlay, and preopen receipts pin those files. This creates a candidate-only
@@ -18,28 +18,28 @@ MARK = "ARK_NO11_ANYTIME_SAME_DAY_STANDBY_V1"
 
 WORKER_EDITS = (
     ("# ARK No.1.1 — operator-approved 08:30-08:59 JST standby.",
-     "# ARK No.1.1 — operator-approved same-day 00:00-08:59 JST standby."),
+     "# ARK No.1.1 — operator-approved same-day 06:00-08:59 JST standby."),
     ("         $t.ToString('HH:mm:ss') -ge '08:30:00' -and",
-     "         $t.ToString('HH:mm:ss') -ge '00:00:00' -and"),
+     "         $t.ToString('HH:mm:ss') -ge '06:00:00' -and"),
     (" Need (-not (IsArmWindow ([DateTimeOffset]::Parse('2026-11-05T08:29:59+09:00')))) 'SELFTEST_BEFORE_0830'",
-     " Need (IsArmWindow ([DateTimeOffset]::Parse('2026-11-05T00:00:00+09:00'))) 'SELFTEST_MIDNIGHT'"),
+     " Need (-not (IsArmWindow ([DateTimeOffset]::Parse('2026-11-05T05:59:59+09:00')))) 'SELFTEST_BEFORE_0600'\n Need (IsArmWindow ([DateTimeOffset]::Parse('2026-11-05T06:00:00+09:00'))) 'SELFTEST_0600'"),
     (" Need (IsArmWindow ([DateTimeOffset]::Parse('2026-11-05T08:30:00+09:00'))) 'SELFTEST_0830'",
      " Need (IsArmWindow ([DateTimeOffset]::Parse('2026-11-05T08:29:59+09:00'))) 'SELFTEST_EARLY'\n Need (IsArmWindow ([DateTimeOffset]::Parse('2026-11-05T08:30:00+09:00'))) 'SELFTEST_0830'"),
-    ("'ARM_WINDOW_0830_TO_0900_ONLY'", "'ARM_WINDOW_SAME_DAY_BEFORE_0900_ONLY'"),
+    ("'ARM_WINDOW_0830_TO_0900_ONLY'", "'ARM_WINDOW_0600_TO_0900_ONLY'"),
 )
 UI_EDITS = (
     ("# Status is read-only: only same-day, source-verified 08:30-08:59 can queue.",
-     "# Status is read-only: same-day, source-verified 00:00-08:59 can queue."),
+     "# Status is read-only: same-day, source-verified 06:00-08:59 can queue."),
     ("    $now.ToString('HH:mm:ss') -lt '08:30:00' -or",
-     "    $now.ToString('HH:mm:ss') -lt '00:00:00' -or"),
+     "    $now.ToString('HH:mm:ss') -lt '06:00:00' -or"),
     ("'08:30 STANDBY READY - 09:00 AUTO START'",
-     "'STANDBY READY - 09:00 AUTO START'"),
+     "'06:00 STANDBY READY - 09:00 AUTO START'"),
     ("'ARK - 08:30 STANDBY FOR 09:00'",
-     "'ARK - SAME-DAY STANDBY FOR 09:00'"),
+     "'ARK - 06:00 STANDBY FOR 09:00'"),
 )
 DISPLAY_EDITS = (
     ("not '08:30:00' <= issued.strftime('%H:%M:%S') < '09:00:00'",
-     "not '00:00:00' <= issued.strftime('%H:%M:%S') < '09:00:00'"),
+     "not '06:00:00' <= issued.strftime('%H:%M:%S') < '09:00:00'"),
     ("reserved.get('state') == 'RESERVED_RECORD' and phase in ('PREOPEN', 'SESSION')",
      "reserved.get('state') == 'RESERVED_RECORD' and phase in ('BEFORE_OPEN', 'PREOPEN', 'SESSION')"),
 )

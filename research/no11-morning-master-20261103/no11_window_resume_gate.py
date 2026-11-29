@@ -49,11 +49,23 @@ def original_stop(store, day):
          and not suffix(base, ".resume.stop").exists(), "RESUME_ALREADY_USED_OR_STOPPED")
     return digest
 
+def closed_binding(store, day, run, attempt_name):
+    base = prefix(store, day)
+    candidates = [f for f in Path(store).glob(base.name+'-*.result.json') if re.fullmatch(re.escape(base.name)+r'-[a-f0-9]{32}\.result\.json', f.name)]
+    need(len(candidates)==1, 'STOP_RECEIPT')
+    record, _ = load(candidates[0])
+    attempt_file = Path(run)/attempt_name/'attempt.json'
+    attempt, pin = load(attempt_file)
+    need(record.get('runRoot')==str(run) and record.get('attempt')==attempt_name and record.get('attemptSha256')==pin and attempt.get('status')=='CLOSED' and type(attempt.get('exitCode')) is int and attempt['exitCode']==0, 'STOP_ATTEMPT_BINDING')
+    return pin
+
 def verified_stop(store, day, run, attempt):
     stop_sha = original_stop(store, day)
     need(attempt.get("status") == "CLOSED" and type(attempt.get("exitCode")) is int
          and attempt["exitCode"] == 0 and attempt.get("sessionDate") == day
          and attempt.get("runRoot") == str(run), "COLLECTOR_CLOSURE")
+    last = sorted(Path(run).glob("attempt-*"))[-1]
+    closed_binding(store, day, run, last.name)
     return stop_sha
 
 def preview_receipt(store, day, *, stop_sha, run, attempt, observation_sha, at):
@@ -61,7 +73,8 @@ def preview_receipt(store, day, *, stop_sha, run, attempt, observation_sha, at):
     need(original_stop(store, day) == stop_sha, "STOP_CHANGED")
     need(at.utcoffset() == timedelta(hours=9) and at.date().isoformat() == day
          and "09:00" <= at.strftime("%H:%M") < "15:20", "WINDOW")
-    return {"schemaId": SCHEMA, "sessionDate": day, "stopSha256": stop_sha,
+    pin = closed_binding(store, day, run, attempt)
+    return {"schemaId": SCHEMA, "sessionDate": day, "stopSha256": stop_sha, "attemptSha256": pin,
             "runRoot": str(run), "attempt": attempt, "observationSha256": observation_sha,
             "reviewedAtJst": at.isoformat(), "resumeAuthorized": False,
             "orderTransmission": False}
@@ -85,5 +98,6 @@ def eligible(store, day, at):
     need(run.is_absolute() and run.is_dir() and not run.is_symlink()
          and re.fullmatch(r"session-"+re.escape(day)+r"-[a-f0-9]{32}",run.name)
          and sorted(run.glob("attempt-*"))[-1].name == r["attempt"], "ATTEMPT_CHANGED")
+    need(closed_binding(store, day, run, r["attempt"]) == r.get("attemptSha256"), "ATTEMPT_CHANGED")
     need(not (Path(store)/("RESUME-"+day+"-"+r["attempt"]+".launch.json")).exists(), "RESUME_ALREADY_REQUESTED")
     return r, digest

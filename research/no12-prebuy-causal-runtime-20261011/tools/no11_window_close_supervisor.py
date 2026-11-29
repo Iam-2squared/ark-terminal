@@ -152,7 +152,36 @@ def confirm_close(confirm, signal):
     return True
 
 
-def completion(day, token, pid, code, store):
+
+def closed_attempt_binding(config, day):
+    # A completion record is not by itself a certificate of collector closure.
+    # Bind the exact current run and latest original signed attempt by raw hash.
+    try:
+        root = Path(config["privateRoot"])
+        pointer = root / ("received-session-" + day + ".active.json")
+        if not root.is_absolute() or root.is_symlink() or pointer.is_symlink():
+            return {}
+        p = json.loads(pointer.read_text(encoding="utf-8-sig"))
+        run = Path(p["runRoot"])
+        if (p.get("schemaId") != "ARK_NO11_RECEIVED_ACTIVE_RUN_V1"
+                or p.get("sessionDate") != day or run.parent != root or run.is_symlink()
+                or not re.fullmatch("session-"+re.escape(day)+"-[a-f0-9]{32}", run.name)):
+            return {}
+        attempt = sorted(run.glob("attempt-*"))[-1]
+        file = attempt / "attempt.json"
+        if attempt.is_symlink() or file.is_symlink():
+            return {}
+        raw = file.read_bytes()
+        body = json.loads(raw.decode("utf-8-sig"))
+        if (body.get("status") != "CLOSED" or body.get("sessionDate") != day
+                or body.get("runRoot") != str(run) or body.get("exitCode") != 0):
+            return {}
+        return {"runRoot": str(run), "attempt": attempt.name,
+                "attemptSha256": hashlib.sha256(raw).hexdigest()}
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return {}
+
+def completion(day, token, pid, code, store, config=None):
     """Publish only after the original operator child has actually exited."""
     if not stop_requested(day, store):
         return
@@ -160,6 +189,8 @@ def completion(day, token, pid, code, store):
             "token": token, "operatorPid": pid, "exitCode": code,
             "stopConfirmed": code == 0, "brokerOrdersCancelled": False,
             "resumeAuthorized": False}
+    if config is not None and code == 0:
+        body.update(closed_attempt_binding(config, day))
     path = Path(store) / ("WINDOW-CLOSE-" + day + resume_generation(day, Path(store)) + "-" + token + ".result.json")
     with path.open("x", encoding="utf-8") as out:
         json.dump(body, out, separators=(",", ":"))
@@ -168,7 +199,7 @@ def completion(day, token, pid, code, store):
         os.fsync(out.fileno())
 
 
-def managed_window(owner, launch, day, store, log, token):
+def managed_window(owner, launch, day, store, log, token, config):
     # A real managed window can cancel WM_CLOSE; a native console cannot
     # reliably veto CTRL_CLOSE_EVENT. No LIVE child before Tk is available.
     import tkinter as tk
@@ -226,7 +257,7 @@ def managed_window(owner, launch, day, store, log, token):
                 pane.configure(state="disabled")
             code = child.poll()
             if code is not None:
-                completion(day, token, child.pid, code, store)
+                completion(day, token, child.pid, code, store, config)
                 result = code
                 finished = True
                 state.set("STOPPED - review before resume" if sent and code == 0 else
@@ -254,7 +285,7 @@ def managed_window(owner, launch, day, store, log, token):
         if not finished:
             request_stop(day, store)
             result = child.wait()
-            completion(day, token, child.pid, result, store)
+            completion(day, token, child.pid, result, store, config)
         return result
     finally:
         if child is not None and child.poll() is None:
@@ -305,7 +336,7 @@ def main():
                                         stdout=out, stderr=subprocess.STDOUT,
                                         creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
                                         close_fds=True)
-            return managed_window(owner, launch, day, store, log, token)
+            return managed_window(owner, launch, day, store, log, token, cfg)
     finally:
         owner.close()
 

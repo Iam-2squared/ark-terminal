@@ -19,7 +19,7 @@ UI_CLOSE = r"""$form.Add_FormClosing({
   $closeDay=[DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(9)).ToString('yyyy-MM-dd')
   $queued=Join-Path $store ('PREOPEN-'+$closeDay+'.request.json')
   $started=Join-Path $store ('TRADE-'+$closeDay+'.launch.json')
-  if((Test-Path -LiteralPath $queued) -or (Test-Path -LiteralPath $started)){
+  if($script:closeTradeRequested -or (Test-Path -LiteralPath $queued) -or (Test-Path -LiteralPath $started)){
    $answer=[System.Windows.Forms.MessageBox]::Show(
     'Stop Ark for this session? Outstanding orders and holdings are NOT cancelled or sold. Check Market Speed II. Same-day restart requires separate recovery.',
     'ARK - STOP REQUEST',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning)
@@ -47,7 +47,7 @@ if(-not $PreflightOnly -and $env:ARK_NO11_DETACHED_OPERATOR -cne '1'){
  Need (Test-Path -LiteralPath $supervisor -PathType Leaf) 'CLOSE_SUPERVISOR_MISSING'
  $svArgs=@('-B',(Quote $supervisor),'--owner',[string]$PID,'--script',(Quote $PSCommandPath),
   '--config',(Quote (Private $ConfigFile)),'--account',(Quote (Private $AccountWorkbookPath)),
-  '--order-ids',(Quote (Private $OrderIdWorkbookPath)),'--python',(Quote $python))
+  '--order-ids',(Quote (Private $OrderIdWorkbookPath)),'--python',(Quote $python),'--operator-approved')
  if($ResumeRun){$svArgs+=@('--resume',(Quote (Private $ResumeRun $true)))}
  $sv=Start-Process -FilePath $python -ArgumentList ($svArgs -join ' ') -PassThru -WindowStyle Hidden
  $sv.WaitForExit()
@@ -56,6 +56,8 @@ if(-not $PreflightOnly -and $env:ARK_NO11_DETACHED_OPERATOR -cne '1'){
 """
 EDITS = {
  UI: (
+  ("$trade.Add_Click({", "$script:closeTradeRequested=$false\n$trade.Add_Click({"),
+  ("  $id=StartOriginal 'Trade'", "  $script:closeTradeRequested=$true\n  $id=StartOriginal 'Trade'"),
   ("$form.Add_FormClosed({$timer.Stop()})", UI_CLOSE + "$form.Add_FormClosed({$timer.Stop()})"),
  ),
  STANDBY: (
@@ -70,12 +72,12 @@ EDITS = {
   (" }else{\n  $id=[guid]::NewGuid()", " }else{\n  Need (-not (Test-Path -LiteralPath $arkCloseLatch)) 'WINDOW_CLOSE_STOP_LATCHED'\n  $id=[guid]::NewGuid()"),
  ),
  CONTROLLER: (
-  ("import argparse\n", "import argparse\nfrom no11_window_close_supervisor import stop_requested\n"),
+  ("import argparse\n", "import argparse\nfrom no11_window_close_supervisor import stop_requested, WindowCloseRequested\n"),
   ("    history = recovery.history(run_root)\n", "    if allow_explicit_live and stop_requested(config['sessionDate']):\n        return\n    history = recovery.history(run_root)\n"),
-  ("            attempt.requesting()\n", "            if allow_explicit_live and stop_requested(config['sessionDate']):\n                return\n            attempt.requesting()\n"),
-  ("            while not attempt.ready.exists():\n", "            while not attempt.ready.exists():\n                if allow_explicit_live and stop_requested(config['sessionDate']):\n                    raise KeyboardInterrupt\n"),
-  ("            def stopped():\n", "            def stopped():\n                if allow_explicit_live and stop_requested(config['sessionDate']):\n                    raise KeyboardInterrupt\n"),
+  ("            while not attempt.ready.exists():\n", "            while not attempt.ready.exists():\n                if allow_explicit_live and stop_requested(config['sessionDate']):\n                    raise WindowCloseRequested\n"),
+  ("            def stopped():\n", "            def stopped():\n                if allow_explicit_live and stop_requested(config['sessionDate']):\n                    raise WindowCloseRequested\n"),
   ("            if resume_run is None:\n                recovery.register", "            if allow_explicit_live and stop_requested(config['sessionDate']):\n                return run_root\n            if resume_run is None:\n                recovery.register"),
+  ("            launch_same_run(config, prepared, run_root, recovery, bootstrap,\n                            allow_explicit_live=allow_explicit_live,\n                            popen=popen, sleep=sleep)", "            try:\n                launch_same_run(config, prepared, run_root, recovery, bootstrap,\n                                allow_explicit_live=allow_explicit_live,\n                                popen=popen, sleep=sleep)\n            except WindowCloseRequested:\n                # Only reached if the original collector/consumer cleanup did not fail.\n                print('NO11_WINDOW_CLOSE=CONTROLLER_CLEANUP_RETURNED', flush=True)"),
  ),
 }
 

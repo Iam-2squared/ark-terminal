@@ -172,7 +172,7 @@ def install(store, stage, apply):
     helper = Path(__file__).resolve().read_bytes()
     target = home / HELPER
     journal = store / NEW
-    record = {"schemaId": "ARK_PREOPEN_BROWSER_INSTALL_V1", "oldJournalSha256": sha(oldraw), "before": base64.b64encode(before).decode("ascii"), "after": base64.b64encode(after).decode("ascii"), "helperSha256": sha(helper), "orderTransmission": False, "phase": "PREPARED"}
+    record = {"schemaId": n.SCHEMA, "kind": "ARK_PREOPEN_BROWSER_INSTALL_V1", "oldJournalSha256": sha(oldraw), "before": base64.b64encode(before).decode("ascii"), "after": base64.b64encode(after).decode("ascii"), "helperSha256": sha(helper), "orderTransmission": False, "phase": "PREPARED"}
     def state():
         need(oldpath.read_bytes() == oldraw and worker.read_bytes() == base64.b64decode(oldrecord["after"][WORKER]), "OLD_SOURCE_CHANGED")
         current = safe(launcher).read_bytes()
@@ -228,6 +228,8 @@ def main():
         else:
             need(a.stage is not None, "STAGE_REQUIRED")
             print("ARK_PREOPEN_BROWSER_INSTALL=" + install(store, a.stage, a.apply))
+            print("NATIVE_TRADE_AND_BROKER_SOURCES_UNCHANGED=True")
+            print("STANDBY_WORKER_UNCHANGED=True")
         print("ORDER_TRANSMISSION=False")
     except Exception as e:
         code = str(e)

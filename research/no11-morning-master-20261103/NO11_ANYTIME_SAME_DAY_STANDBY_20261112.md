@@ -4,7 +4,7 @@
 
 The old OneClick **08:30–08:59 JST standby** is unnecessarily narrow.
 The proposed source-level change makes it possible to **request same-day standby
-at any clock time from 00:00:00 through 08:59:59 JST**, on an eligible weekday
+at any clock time from 06:00:00 through 08:59:59 JST**, on an eligible weekday
 with an existing verified **same-date** handoff and explicit same-day approval.
 
 **This does not widen LIVE order time, broker authorization, or session dates.**
@@ -21,11 +21,11 @@ and original policy; no new holiday fallback is added.
 reversible, byte-localized modifications for:
 
 1. `Start-No11PreopenStandby.ps1`: widen **IsArmWindow** lower boundary from
-   08:30 to 00:00 and extend the offline boundary selftest. Retain **IsLaunchWindow**
+   08:30 to 06:00 and extend the offline boundary selftest. Retain **IsLaunchWindow**
    at `[09:00:00,09:02:00)`, original same-day request timestamp, original
    approval and nonce, and existing one-shot durable claim. Do not replay Trade.
 2. `Start-No11OneClick.ps1`: allow the existing preopen button to queue from
-   00:00; update the visible waiting copy. Original `$trade.Enabled` expression
+   06:00; update the visible waiting copy. Original `$trade.Enabled` expression
    and all callbacks stay byte-identical.
 3. `no11_oneclick_display_v2.py`: classify genuine early approved receipts as
    valid and show `RESERVED 09:00` also during `BEFORE_OPEN`. Reject
@@ -128,7 +128,7 @@ A subsequent, separate after-hours release must:
   permitted source. Do not start Trade or Excel as part of installation.
 
 Dedicated Windows/Linux CI validates the original 08:30 package, the exact
-proposed transforms, a synthetic 00:00 / 08:29 / 08:59 / 09:00 display
+proposed transforms, a synthetic 05:59 (reject) / 06:00 / 08:29 / 08:59 / 09:00 display
 case, and real Windows PowerShell 5.1 offline selftests. CI is not a real
 broker order test.
 

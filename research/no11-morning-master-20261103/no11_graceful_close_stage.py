@@ -10,6 +10,8 @@ STANDBY = MORNING + "Start-No11PreopenStandby.ps1"
 OPERATOR = BASE + "windows/Run-No11ReceivedSessionOperatorLive.ps1"
 CONTROLLER = BASE + "tools/no11_received_session_controller.py"
 NATIVE = BASE + "windows/Start-No11UnifiedLauncher.ps1"
+REARM = MORNING + "no11_same_session_rearm.py"
+RESUME = MORNING + "Resume-No11SameSession.ps1"
 
 PS_LATCH = r"""$arkCloseDay=[DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(9)).ToString('yyyy-MM-dd')
 $arkCloseLatch=Join-Path (Join-Path $env:LOCALAPPDATA 'ArkTerminal\No12\unified-launcher') ('WINDOW-CLOSE-'+$arkCloseDay+'.stop')
@@ -81,7 +83,40 @@ STANDBY_ACK = r""" if(Test-Path -LiteralPath $arkCloseLatch){
   exit 0
  }
 """
+REARM_EDITS = (
+ ("          run_root, manual_confirmed=False, at=None, apply=False):",
+  "          run_root, manual_confirmed=False, at=None, apply=False, voluntary_stop=False):"),
+ ("        need(closed_collector_proven(last), \"RECOVERY_REQUIRES_CLOSED_COLLECTOR\")",
+  "        need(closed_collector_proven(last), \"RECOVERY_REQUIRES_CLOSED_COLLECTOR\")\n        stop_sha = None\n        if voluntary_stop:\n            from no11_window_resume_gate import verified_stop\n            stop_sha = verified_stop(store, day, run, last)\n            if apply:\n                from no11_window_resume_gate import eligible\n                reviewed, _ = eligible(store, day, at)\n                need(reviewed['runRoot'] == str(run) and reviewed['attempt'] == attempts[-1].name, 'VOLUNTARY_REVIEW_CHANGED')"),
+ ("            need(type(reasons) is list and bool(reasons) and\n                 set(reasons) <= SAFE_SOURCE_HALTS, \"NOT_SOURCE_ONLY_HALT\")",
+  "            healthy_stop = voluntary_stop and reasons in (None, [])\n            need(healthy_stop or (type(reasons) is list and bool(reasons) and\n                 set(reasons) <= SAFE_SOURCE_HALTS), \"NOT_SOURCE_ONLY_HALT\")\n            if healthy_stop:\n                result.update(status='CLEAN_STOP_NATIVE_RESUME_READY' if apply else 'READ_ONLY_ELIGIBLE',\n                              matchedOrders=evaluation['matchedOrders'], matchedArkPositions=evaluation['matchedArkPositions'],\n                              resumeRun=str(run), collectorAttempt=attempts[-1].name,\n                              voluntaryStopSha256=stop_sha, observationSha256=observation_sha,\n                              entryHaltPreserved=True, exitOnlyContinuation=exit_only)\n                return result"),
+ ("                          exitOnlyContinuation=exit_only)\n            if not apply:",
+  "                          exitOnlyContinuation=exit_only)\n            if voluntary_stop:\n                result.update(collectorAttempt=attempts[-1].name, voluntaryStopSha256=stop_sha, observationSha256=observation_sha)\n            if not apply:"),
+ ("    p.add_argument(\"--apply\", action=\"store_true\")",
+  "    p.add_argument(\"--apply\", action=\"store_true\")\n    p.add_argument(\"--voluntary-stop\", action=\"store_true\")"),
+ ("                       manual_confirmed=a.manual_confirmed, apply=a.apply)",
+  "                       manual_confirmed=a.manual_confirmed, apply=a.apply, voluntary_stop=a.voluntary_stop)\n        if a.voluntary_stop and not a.apply and result.get('status') == 'READ_ONLY_ELIGIBLE':\n            from no11_window_resume_gate import preview_receipt, prefix\n            import uuid\n            at = now_jst()\n            receipt = preview_receipt(a.launcher_store, at.date().isoformat(), stop_sha=result['voluntaryStopSha256'],\n                run=result['resumeRun'], attempt=result['collectorAttempt'], observation_sha=result['observationSha256'], at=at)\n            f = prefix(a.launcher_store, at.date().isoformat())\n            with f.with_name(f.name + '-' + uuid.uuid4().hex + '.review.json').open('x', encoding='utf-8') as out:\n                json.dump(receipt, out, separators=(',', ':'))\n                out.write('\\n')"),
+)
+
+RESUME_EDITS = (
+ (" [switch]$Apply,", " [switch]$Apply,\n [switch]$WindowCloseResume,\n [switch]$PreviewWindowClose,"),
+ ("Need $Apply.IsPresent 'APPLY_EXPLICITLY_REQUIRED'", "Need ($Apply.IsPresent -or $PreviewWindowClose.IsPresent) 'APPLY_EXPLICITLY_REQUIRED'\nNeed (-not $PreviewWindowClose -or ($WindowCloseResume -and -not $Apply)) 'PREVIEW_FLAGS'"),
+ ("[string]$_.CommandLine -match 'Run-No11ReceivedSessionOperatorLive|no11_received_session_controller|Probe-No11Chart50ContinuousReadOnly|Invoke-No11MsiiOrder'",
+  "[string]$_.CommandLine -match 'Run-No11ReceivedSessionOperatorLive|no11_received_session_controller|Probe-No11Chart50ContinuousReadOnly|Invoke-No11MsiiOrder|no11_window_close_supervisor|Observe-No11AccountReadOnly'"),
+ ("if($attempt.status -ceq 'CONNECTED'){", "if($WindowCloseResume){Need ($attempt.status -ceq 'CLOSED' -and $attempt.exitCode -eq 0) 'VOLUNTARY_STOP_NOT_CLOSED'}\nif($attempt.status -ceq 'CONNECTED'){"),
+ ("$applyResult=@(& $python -B -X utf8 $rearmTool @arguments --apply)",
+  "if($WindowCloseResume){$arguments+=@('--voluntary-stop')}\nif($PreviewWindowClose){\n $preview=@(& $python -B -X utf8 $rearmTool @arguments)\n Need ($LASTEXITCODE -eq 0 -and $preview.Count -eq 1) 'PREVIEW_NOT_ELIGIBLE'\n $checked=$preview[0]|ConvertFrom-Json\n Need ($checked.status -ceq 'READ_ONLY_ELIGIBLE' -and $checked.orderTransmission -eq $false) 'PREVIEW_NOT_ELIGIBLE'\n Write-Host 'NO11_WINDOW_RESUME=REVIEWED_AVAILABLE_NO_TRADE'\n return\n}\n$applyResult=@(& $python -B -X utf8 $rearmTool @arguments --apply)"),
+ ("      $applied.status -in @('SOURCE_HALT_REARMED_FOR_NATIVE_RESUME','EXIT_ONLY_NATIVE_RESUME_READY')",
+  "      $applied.status -in @('SOURCE_HALT_REARMED_FOR_NATIVE_RESUME','EXIT_ONLY_NATIVE_RESUME_READY','CLEAN_STOP_NATIVE_RESUME_READY')"),
+ ("        $applied.entryHaltClearedAfterReconciliation -eq $true))) 'REARM_RESULT_INVALID'",
+  "        $applied.entryHaltClearedAfterReconciliation -eq $true) -or\n       ($WindowCloseResume -and $applied.status -ceq 'CLEAN_STOP_NATIVE_RESUME_READY' -and $applied.entryHaltPreserved -eq $true))) 'REARM_RESULT_INVALID'"),
+ ("$process=Start-Process -FilePath 'powershell.exe' -ArgumentList ($arguments -join ' ') -WorkingDirectory (Split-Path $native -Parent) -RedirectStandardOutput $log -RedirectStandardError $err -WindowStyle Hidden -PassThru",
+  "$previousToken=[Environment]::GetEnvironmentVariable('ARK_NO11_WINDOW_RESUME_TOKEN','Process')\ntry{\n if($WindowCloseResume){\n  $permit=Join-Path $store ('WINDOW-CLOSE-'+$day+'.resume.json')\n  Need (-not (Test-Path -LiteralPath (Join-Path $store ('WINDOW-CLOSE-'+$day+'.resume.stop')))) 'RESUME_STOP_REQUESTED'\n  $proof=[ordered]@{schemaId='ARK_WINDOW_CLOSE_RESUME_PERMIT_V1';sessionDate=$day;token=$id;runRoot=$run;attempt=$attempts[-1].Name;originalStopSha256=$applied.voluntaryStopSha256;orderResendAllowed=$false}\n  $f=[IO.File]::Open($permit,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)\n  try{$raw=[Text.UTF8Encoding]::new($false).GetBytes(($proof|ConvertTo-Json -Compress)+[char]10);$f.Write($raw,0,$raw.Length);$f.Flush($true)}finally{$f.Dispose()}\n  [Environment]::SetEnvironmentVariable('ARK_NO11_WINDOW_RESUME_TOKEN',$id,'Process')\n }\n $process=Start-Process -FilePath 'powershell.exe' -ArgumentList ($arguments -join ' ') -WorkingDirectory (Split-Path $native -Parent) -RedirectStandardOutput $log -RedirectStandardError $err -WindowStyle Hidden -PassThru\n}finally{[Environment]::SetEnvironmentVariable('ARK_NO11_WINDOW_RESUME_TOKEN',$previousToken,'Process')}"),
+)
+
 EDITS = {
+ REARM: REARM_EDITS,
+ RESUME: RESUME_EDITS,
  UI: (
   ("  $review.Enabled=($s.PSObject.Properties.Name -contains 'runHealth' -and $s.runHealth.state -ne 'NO_RUN_POINTER')\n", "  $review.Enabled=($s.PSObject.Properties.Name -contains 'runHealth' -and $s.runHealth.state -ne 'NO_RUN_POINTER')\n" + STOP_DISPLAY),
   ("$trade.Add_Click({", "$script:closeTradeRequested=$false\n$trade.Add_Click({\n" + PS_LATCH + " if(Test-Path -LiteralPath $arkCloseLatch){RefreshUi;return}"),

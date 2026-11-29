@@ -1,7 +1,9 @@
 name: No11 anytime preopen standby offline
 on:
   push:
-    branches: [feature/no11-anytime-same-day-standby-20261112]
+    branches: [feature/no11-anytime-same-day-standby-20261112, fix/no11-standby-0600-20261129]
+  pull_request:
+    branches: [fix/no11-week-resilience-20261108]
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +23,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Frozen original 08:30 source contract and new 00:00 transforms
+      - name: Frozen original 08:30 source contract and new 06:00 transforms
         shell: bash
         run: |
           python -B -m unittest discover -s research/no11-morning-master-20261103 -p 'test_preopen_0830.py' -v
@@ -97,7 +99,7 @@ jobs:
           $probe=@(& python -B (Join-Path $root 'install_no11_anytime_preopen.py') --store $env:RUNNER_TEMP --probe-gate)
           if($LASTEXITCODE -ne 0 -or $probe -notcontains 'NO11_GATE_PROBE=READ_ONLY'){throw 'PROCESS_GATE_PROBE'}
           $probe|ForEach-Object {Write-Host $_}
-          'WINDOWS_0000_TO_0859_WAITING=PASS'
+          'WINDOWS_0600_TO_0859_WAITING=PASS'
           'NATIVE_0900_TO_0902_BOUNDARY=UNCHANGED'
           'TRADE_STARTED=False'
           'EXCEL_TOUCHED=False'

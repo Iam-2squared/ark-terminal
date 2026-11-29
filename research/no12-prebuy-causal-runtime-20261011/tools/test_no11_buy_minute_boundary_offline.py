@@ -143,6 +143,23 @@ class TestBoundary(unittest.TestCase):
         with self.assertRaises(ValueError):
             calculate({"results": [row, other]}, account, {"8": {}})
 
+    def test_reviewed_installed_variant_preserves_existing_guards(self):
+        name = "no11_broker_execution_service.py"
+        source = (HERE / name).read_text(encoding="utf-8")
+        changes = json.loads("[[\"import no11_securities_cash_only as securities_cash\\n\",\"import no11_securities_cash_only as securities_cash\\nimport no11_rss_buying_power as rss_funding\\n\"],[\"from no11_observed_execution_shadow import ExecutionShadow\\n\",\"from no11_observed_execution_shadow import ExecutionShadow\\n\\nfrom no11_clean_runtime_guards import validate_fee_course, recheck_exit\\n\"],[\"    if live:\\n        source_file = config.get('securitiesCashEvidenceFile')\",\"    rss_selected = rss_funding.selected(config)\\n    if rss_selected:\\n        rss_funding.validate(config)\\n    if live and not rss_selected:\\n        source_file = config.get('securitiesCashEvidenceFile')\"],[\"    ledger.money(config.get('reserveChargesJpy', '0'))\",\"    validate_fee_course(config)\\n    ledger.money(config.get('reserveChargesJpy', '0'))\"],[\"        self.opening_cash_evidence_sha256 = None\\n        if config['transport']['mode'] == 'LIVE':\",\"        self.opening_cash_evidence_sha256 = None\\n        self.rss_opening_cash_proof = None\\n        self.rss_opening_cash_sha256 = None\\n        if rss_funding.selected(config):\\n            ledger_config, self.rss_opening_cash_proof, self.rss_opening_cash_sha256 = rss_funding.resolve_opening(\\n                self.root, config, database, self.clock(), read_private, self.bridge, exclusive_json)\\n        elif config['transport']['mode'] == 'LIVE':\"],[\"                identity['securitiesCashEvidenceSha256'] = self.opening_cash_evidence_sha256\\n\",\"                identity['securitiesCashEvidenceSha256'] = self.opening_cash_evidence_sha256\\n            if self.rss_opening_cash_sha256 is not None:\\n                identity['rssOpeningFundingSha256'] = self.rss_opening_cash_sha256\\n\"],[\"        if self.config['evidenceMode'] == 'OFFLINE_REPLAY':\\n            return True\\n        filename = self.config.get('buyingPowerEvidenceFile')\",\"        if self.config['evidenceMode'] == 'OFFLINE_REPLAY':\\n            return True\\n        if rss_funding.selected(self.config):\\n            return rss_funding.current_usable(self, at)\\n        filename = self.config.get('buyingPowerEvidenceFile')\"],[\"    def _dispatch(self, command, at):\\n\",\"    def _dispatch(self, command, at):\\n        at = recheck_exit(self, command, at)\\n\"],[\"            'buyingPowerRefreshVerified': self._buying_power_verified(at),\",\"            'buyingPowerRefreshVerified': (False if rss_funding.selected(self.config) else self._buying_power_verified(at)),\\n            'buyingPowerUsableByPolicy': self._buying_power_verified(at),\\n            'fundingPolicy': self.config.get('fundingPolicy', 'SECURITIES_ACCOUNT_CASH_ONLY'),\"],[\"            'openingCashScope': (self.opening_cash_proof['basis'] if self.opening_cash_proof\\n                                 else 'NOT_MACHINE_CERTIFIED'),\",\"            'openingCashScope': (self.rss_opening_cash_proof['basis'] if self.rss_opening_cash_proof else\\n                                 self.opening_cash_proof['basis'] if self.opening_cash_proof else 'NOT_MACHINE_CERTIFIED'),\"]]")
+        for before, after in changes:
+            self.assertEqual(source.count(before), 1)
+            source = source.replace(before, after)
+        self.assertEqual(blob(source), "836e7a3e8065ceadd5cb7089b743ef71a66c2c14")
+        patched = staged_source(name, source)
+        for before, after in changes:
+            self.assertIn(after, patched)
+        self.assertIn("decisions.candidate_current_for_funding(row, at, self.session)", patched)
+        self.assertIn("compile-and-validate-config", patched)
+        ast.parse(patched)
+        with self.assertRaises(ValueError):
+            staged_source(name, source + "\n# unexpected change\n")
+
     def test_original_source_pins_and_tamper_rejection(self):
         for name, rule in EDITS.items():
             source = (HERE / name).read_text(encoding="utf-8")

@@ -106,6 +106,61 @@ class CloseTests(unittest.TestCase):
             (store / ("PREOPEN-" + day + ".execution-claimed")).touch()
             self.assertEqual(display.inspect(store, day), "STOP UNVERIFIED")
 
+    def test_resume_requires_bound_closed_attempt_and_fresh_review(self):
+        import no11_window_resume_gate as g
+        from datetime import datetime, timedelta
+        day = "2026-11-30"
+        at = datetime.fromisoformat(day+"T10:00:00+09:00")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run = root / ("session-" + day + "-" + "b"*32)
+            attempt = run / "attempt-0001"
+            attempt.mkdir(parents=True)
+            body = {"status":"CLOSED","exitCode":0,"sessionDate":day,"runRoot":str(run)}
+            (attempt/"attempt.json").write_text(json.dumps(body),encoding="utf-8")
+            (root/("received-session-"+day+".active.json")).write_text(json.dumps({"schemaId":"ARK_NO11_RECEIVED_ACTIVE_RUN_V1","sessionDate":day,"runRoot":str(run)}),encoding="utf-8")
+            s.request_stop(day,root)
+            s.completion(day,"a"*32,123,0,root,{"privateRoot":str(root)})
+            self.assertEqual(display.inspect(root,day,at),"STOPPED / RESUME CHECK REQUIRED")
+            stop_sha = g.verified_stop(root,day,run,body)
+            preview = g.preview_receipt(root,day,stop_sha=stop_sha,run=run,attempt=attempt.name,observation_sha="c"*64,at=at)
+            review = root/("WINDOW-CLOSE-"+day+"-"+"d"*32+".review.json")
+            review.write_text(json.dumps(preview),encoding="utf-8")
+            self.assertEqual(display.inspect(root,day,at),"RESUME AVAILABLE")
+            self.assertEqual(display.inspect(root,day,at+timedelta(seconds=61)),"STOPPED / RESUME CHECK REQUIRED")
+            (attempt/"attempt.json").write_text(json.dumps(dict(body,exitCode=2)),encoding="utf-8")
+            self.assertEqual(display.inspect(root,day,at),"STOPPED / RESUME CHECK REQUIRED")
+
+    def test_single_resume_generation_keeps_original_stop(self):
+        import hashlib
+        from unittest.mock import patch
+        day = "2026-11-30"
+        token = "a"*32
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run = root / ("session-" + day + "-" + "b"*32)
+            run.mkdir()
+            s.request_stop(day,root)
+            s.completion(day,"c"*32,123,0,root)
+            original = root/("WINDOW-CLOSE-"+day+".stop")
+            result = root/("WINDOW-CLOSE-"+day+"-"+"c"*32+".result.json")
+            proof = {"schemaId":"ARK_WINDOW_CLOSE_RESUME_PERMIT_V1","sessionDate":day,
+                     "token":token,"runRoot":str(run),"attempt":"attempt-0001",
+                     "originalStopSha256":hashlib.sha256(result.read_bytes()).hexdigest(),
+                     "orderResendAllowed":False}
+            (root/("WINDOW-CLOSE-"+day+".resume.json")).write_text(json.dumps(proof),encoding="utf-8")
+            (root/("RESUME-"+day+"-attempt-0001.launch.json")).write_text(json.dumps({"schemaId":"ARK_NO11_SAME_RUN_NATIVE_RESUME_LAUNCH_V1","sessionDate":day,"runRoot":str(run),"operatorConfirmed":True,"sameRunOnly":True,"orderResendAllowed":False}),encoding="utf-8")
+            with patch.dict(os.environ,{"ARK_NO11_WINDOW_RESUME_TOKEN":token}):
+                self.assertFalse(s.stop_requested(day,root))
+                s.claim_resume(day,root,run)
+                with self.assertRaises(FileExistsError):
+                    s.claim_resume(day,root,run)
+                s.request_stop(day,root)
+                self.assertTrue(s.stop_requested(day,root))
+                s.completion(day,"d"*32,456,0,root)
+            self.assertEqual(original.read_bytes(),b"STOP\n")
+            self.assertEqual(display.inspect(root,day),"STOPPED / RESUME LIMIT REACHED")
+
     @unittest.skipUnless(os.name == "nt", "Windows process handles")
     def test_actual_windows_owner_handle_and_cooperative_detached_child(self):
         with tempfile.TemporaryDirectory() as tmp:

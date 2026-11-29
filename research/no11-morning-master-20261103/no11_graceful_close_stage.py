@@ -22,12 +22,13 @@ UI_CLOSE = r"""$form.Add_FormClosing({
   $closeDay=[DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(9)).ToString('yyyy-MM-dd')
   $queued=Join-Path $store ('PREOPEN-'+$closeDay+'.request.json')
   $started=Join-Path $store ('TRADE-'+$closeDay+'.launch.json')
-  if($script:closeTradeRequested -or (Test-Path -LiteralPath $queued) -or (Test-Path -LiteralPath $started)){
+  if($script:closeTradeRequested -or $script:closeResumeRequested -or (Test-Path -LiteralPath $queued) -or (Test-Path -LiteralPath $started)){
    $answer=[System.Windows.Forms.MessageBox]::Show(
     (-join [char[]]@(0x41,0x52,0x4b,0x3092,0x505c,0x6b62,0x3057,0x307e,0x3059,0x304b,0xff1f,0x20,0x767a,0x6ce8,0x6e08,0x307f,0x306e,0x6ce8,0x6587,0x30fb,0x4fdd,0x6709,0x682a,0x306f,0x81ea,0x52d5,0x3067,0x53d6,0x308a,0x6d88,0x3057,0x30fb,0x58f2,0x5374,0x3057,0x307e,0x305b,0x3093,0x3002)),
     'ARK - STOP REQUEST',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning)
    if($answer -ne [System.Windows.Forms.DialogResult]::Yes){$eventArgs.Cancel=$true;return}
-   $stopPath=Join-Path $store ('WINDOW-CLOSE-'+$closeDay+'.stop')
+   $suffix=if($script:closeResumeRequested -or (Test-Path -LiteralPath (Join-Path $store ('WINDOW-CLOSE-'+$closeDay+'.resume.json')))){'.resume.stop'}else{'.stop'}
+   $stopPath=Join-Path $store ('WINDOW-CLOSE-'+$closeDay+$suffix)
    try{
     $f=[IO.File]::Open($stopPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try{$data=[Text.Encoding]::ASCII.GetBytes('STOP'+[char]10);$f.Write($data,0,$data.Length);$f.Flush($true)}finally{$f.Dispose()}
@@ -66,6 +67,10 @@ STOP_DISPLAY = r"""  # Read-only stop evidence cannot authorize a resume.
   if($closeState -ne 'NONE'){
    $status.Text=$closeState+[Environment]::NewLine+$status.Text
    $trade.Enabled=$false
+   if($closeState -in @('STOPPED / RESUME CHECK REQUIRED','RESUME AVAILABLE')){
+    $review.Text=if($closeState -ceq 'RESUME AVAILABLE'){'RESUME / SAME SESSION'}else{'CHECK RESUME / SAME SESSION'}
+    $review.Enabled=$true
+   }
    if(Get-Variable disabledTradeOverlay -ErrorAction SilentlyContinue){
     $disabledTradeOverlay.Text=$closeState
    }
@@ -114,14 +119,39 @@ RESUME_EDITS = (
   "$previousToken=[Environment]::GetEnvironmentVariable('ARK_NO11_WINDOW_RESUME_TOKEN','Process')\ntry{\n if($WindowCloseResume){\n  $permit=Join-Path $store ('WINDOW-CLOSE-'+$day+'.resume.json')\n  Need (-not (Test-Path -LiteralPath (Join-Path $store ('WINDOW-CLOSE-'+$day+'.resume.stop')))) 'RESUME_STOP_REQUESTED'\n  $proof=[ordered]@{schemaId='ARK_WINDOW_CLOSE_RESUME_PERMIT_V1';sessionDate=$day;token=$id;runRoot=$run;attempt=$attempts[-1].Name;originalStopSha256=$applied.voluntaryStopSha256;orderResendAllowed=$false}\n  $f=[IO.File]::Open($permit,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)\n  try{$raw=[Text.UTF8Encoding]::new($false).GetBytes(($proof|ConvertTo-Json -Compress)+[char]10);$f.Write($raw,0,$raw.Length);$f.Flush($true)}finally{$f.Dispose()}\n  [Environment]::SetEnvironmentVariable('ARK_NO11_WINDOW_RESUME_TOKEN',$id,'Process')\n }\n $process=Start-Process -FilePath 'powershell.exe' -ArgumentList ($arguments -join ' ') -WorkingDirectory (Split-Path $native -Parent) -RedirectStandardOutput $log -RedirectStandardError $err -WindowStyle Hidden -PassThru\n}finally{[Environment]::SetEnvironmentVariable('ARK_NO11_WINDOW_RESUME_TOKEN',$previousToken,'Process')}"),
 )
 
+REVIEW_RESUME = r"""
+  $closeInfo=Join-Path $PSScriptRoot 'no11_window_close_display.py'
+  Need (Test-Path -LiteralPath $closeInfo -PathType Leaf) 'WINDOW_CLOSE_DISPLAY_MISSING'
+  $closeState=@(& $python -B -X utf8 $closeInfo --store $store)
+  Need ($LASTEXITCODE -eq 0 -and $closeState.Count -eq 1) 'WINDOW_CLOSE_STATUS_UNVERIFIED'
+  if($closeState[0] -in @('STOPPED / RESUME CHECK REQUIRED','RESUME AVAILABLE')){
+   $resumeNow=($closeState[0] -ceq 'RESUME AVAILABLE')
+   $tool=Join-Path $PSScriptRoot 'Resume-No11SameSession.ps1'
+   Need (Test-Path -LiteralPath $tool -PathType Leaf) 'RESUME_COMPONENT_MISSING'
+   $prompt=if($resumeNow){'Resume the SAME session now? Confirm current broker orders, executions and holdings. Existing orders are never resent.'}else{'Check whether SAME-session resume is available? Confirm current orders, executions and holdings in Market Speed II. This check does not start Trade.'}
+   $answer=[System.Windows.Forms.MessageBox]::Show($prompt,'ARK - SAME SESSION',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning)
+   if($answer -ne [System.Windows.Forms.DialogResult]::Yes){return}
+   if($resumeNow){$script:closeResumeRequested=$true}
+   $review.Enabled=$false
+   $args=@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',(Quote $tool),'-WindowCloseResume','-IConfirmSameDayBrokerOrdersAndPositions')
+   if($resumeNow){$args+=@('-Apply')}else{$args+=@('-PreviewWindowClose')}
+   $out=LogFiles 'VoluntaryResume'
+   [void](Start-Process -FilePath 'powershell.exe' -ArgumentList ($args -join ' ') -WorkingDirectory $PSScriptRoot -RedirectStandardOutput $out[0] -RedirectStandardError $out[1] -WindowStyle Hidden -PassThru)
+   $status.Text=if($resumeNow){'RESUME REQUESTED - check logs'}else{'RESUME REVIEW REQUESTED - no Trade'}
+   return
+  }
+  if($closeState[0] -ne 'NONE'){RefreshUi;return}
+"""
+
 EDITS = {
  REARM: REARM_EDITS,
  RESUME: RESUME_EDITS,
  UI: (
   ("  $review.Enabled=($s.PSObject.Properties.Name -contains 'runHealth' -and $s.runHealth.state -ne 'NO_RUN_POINTER')\n", "  $review.Enabled=($s.PSObject.Properties.Name -contains 'runHealth' -and $s.runHealth.state -ne 'NO_RUN_POINTER')\n" + STOP_DISPLAY),
-  ("$trade.Add_Click({", "$script:closeTradeRequested=$false\n$trade.Add_Click({\n" + PS_LATCH + " if(Test-Path -LiteralPath $arkCloseLatch){RefreshUi;return}"),
+  ("$trade.Add_Click({", "$script:closeTradeRequested=$false\n$script:closeResumeRequested=$false\n$trade.Add_Click({\n" + PS_LATCH + " if(Test-Path -LiteralPath $arkCloseLatch){RefreshUi;return}"),
   ("  $id=StartOriginal 'Trade'", "  $script:closeTradeRequested=$true\n  $id=StartOriginal 'Trade'"),
   ("$form.Add_FormClosed({$timer.Stop()})", UI_CLOSE + "$form.Add_FormClosed({$timer.Stop()})"),
+  ("$review.Add_Click({\n try{\n", "$review.Add_Click({\n try{\n" + REVIEW_RESUME),
  ),
  STANDBY: (
   ("$now=Clock\n", PS_LATCH + "$now=Clock\n"),
@@ -134,7 +164,7 @@ EDITS = {
   (" $process=Start-Process -FilePath 'powershell.exe' -ArgumentList ($cmd -join ' ') -WorkingDirectory $PSScriptRoot -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru", " $window=@{}\n if($kind -ceq 'TRADE'){$window.WindowStyle='Hidden'}\n $process=Start-Process -FilePath 'powershell.exe' -ArgumentList ($cmd -join ' ') -WorkingDirectory $PSScriptRoot -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru @window"),
  ),
  OPERATOR: (
-  ("$child=$null;$stop='';$exitCode=2", OPERATOR_WRAPPER + PS_LATCH + "$child=$null;$stop='';$exitCode=2"),
+  ("$child=$null;$stop='';$exitCode=2", OPERATOR_WRAPPER + PS_LATCH + "if($env:ARK_NO11_WINDOW_RESUME_TOKEN){$arkCloseLatch=Join-Path (Split-Path -Parent $arkCloseLatch) ('WINDOW-CLOSE-'+$arkCloseDay+'.resume.stop')}\n$child=$null;$stop='';$exitCode=2"),
   (" }else{\n  $id=[guid]::NewGuid()", " }else{\n  Need (-not (Test-Path -LiteralPath $arkCloseLatch)) 'WINDOW_CLOSE_STOP_LATCHED'\n  $id=[guid]::NewGuid()"),
  ),
  CONTROLLER: (

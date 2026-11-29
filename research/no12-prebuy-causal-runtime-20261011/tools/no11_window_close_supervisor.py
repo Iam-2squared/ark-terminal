@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -20,13 +21,66 @@ JST = timezone(timedelta(hours=9))
 def today():
     return datetime.now(JST).date().isoformat()
 
+
+def resume_generation(day, root):
+    token = os.environ.get("ARK_NO11_WINDOW_RESUME_TOKEN", "")
+    if not token:
+        return ""
+    if not re.fullmatch("[a-f0-9]{32}", token):
+        raise ValueError("RESUME_TOKEN")
+    permit = root / ("WINDOW-CLOSE-" + day + ".resume.json")
+    if permit.is_symlink() or not permit.is_file() or permit.stat().st_size > 100000:
+        raise ValueError("RESUME_PERMIT")
+    body = json.loads(permit.read_text(encoding="utf-8-sig"))
+    if (body.get("schemaId") != "ARK_WINDOW_CLOSE_RESUME_PERMIT_V1"
+            or body.get("sessionDate") != day or body.get("token") != token
+            or body.get("orderResendAllowed") is not False
+            or not re.fullmatch(r"attempt-\d{4}", body.get("attempt", ""))
+            or not re.fullmatch(r"[a-f0-9]{64}", body.get("originalStopSha256", ""))):
+        raise ValueError("RESUME_PERMIT")
+    old = root / ("WINDOW-CLOSE-" + day + ".stop")
+    receipts = [f for f in root.glob("WINDOW-CLOSE-" + day + "-*.result.json")
+                if re.fullmatch(r"WINDOW-CLOSE-" + re.escape(day) + r"-[a-f0-9]{32}\.result\.json", f.name)]
+    if (old.is_symlink() or old.read_bytes() != b"STOP\n" or len(receipts) != 1
+            or receipts[0].is_symlink()
+            or hashlib.sha256(receipts[0].read_bytes()).hexdigest() != body["originalStopSha256"]):
+        raise ValueError("ORIGINAL_STOP_CHANGED")
+    marker = root / ("RESUME-" + day + "-" + body["attempt"] + ".launch.json")
+    if marker.is_symlink() or not marker.is_file():
+        raise ValueError("ORIGINAL_RESUME_MARKER")
+    launch = json.loads(marker.read_text(encoding="utf-8-sig"))
+    if (launch.get("schemaId") != "ARK_NO11_SAME_RUN_NATIVE_RESUME_LAUNCH_V1"
+            or launch.get("sessionDate") != day or launch.get("runRoot") != body.get("runRoot")
+            or launch.get("operatorConfirmed") is not True or launch.get("sameRunOnly") is not True
+            or launch.get("orderResendAllowed") is not False):
+        raise ValueError("ORIGINAL_RESUME_MARKER")
+    return ".resume"
+
+
+def claim_resume(day, root, run):
+    generation = resume_generation(day, root)
+    if not generation:
+        return
+    permit = root / ("WINDOW-CLOSE-" + day + ".resume.json")
+    body = json.loads(permit.read_text(encoding="utf-8-sig"))
+    if run is None or str(run.resolve()) != body.get("runRoot"):
+        raise ValueError("RESUME_RUN_MISMATCH")
+    if stop_requested(day, root):
+        raise ValueError("RESUME_STOP_ALREADY_REQUESTED")
+    # The fresh generation may launch just once. Historical latch stays.
+    with (root / ("WINDOW-CLOSE-" + day + ".resume.used")).open("xb") as f:
+        f.write((body["token"] + "\n").encode("ascii"))
+        f.flush()
+        os.fsync(f.fileno())
+
+
 def latch_path(day, store=None):
     if not isinstance(day, str) or not re.fullmatch(r"20\d\d-\d\d-\d\d", day):
         raise ValueError("INVALID_SESSION")
     root = Path(store) if store is not None else Path(os.environ["LOCALAPPDATA"]) / "ArkTerminal/No12/unified-launcher"
     if not root.is_absolute() or not root.is_dir() or root.is_symlink():
         raise ValueError("STOP_STORE_INVALID")
-    return root / ("WINDOW-CLOSE-" + day + ".stop")
+    return root / ("WINDOW-CLOSE-" + day + resume_generation(day, root) + ".stop")
 
 def stop_requested(day, store=None):
     p = latch_path(day, store)
@@ -106,7 +160,7 @@ def completion(day, token, pid, code, store):
             "token": token, "operatorPid": pid, "exitCode": code,
             "stopConfirmed": code == 0, "brokerOrdersCancelled": False,
             "resumeAuthorized": False}
-    path = Path(store) / ("WINDOW-CLOSE-" + day + "-" + token + ".result.json")
+    path = Path(store) / ("WINDOW-CLOSE-" + day + resume_generation(day, Path(store)) + "-" + token + ".result.json")
     with path.open("x", encoding="utf-8") as out:
         json.dump(body, out, separators=(",", ":"))
         out.write("\n")
@@ -177,6 +231,8 @@ def managed_window(owner, launch, day, store, log, token):
                 finished = True
                 state.set("STOPPED - review before resume" if sent and code == 0 else
                           ("OPERATOR EXITED" if code == 0 else "STOP UNVERIFIED - review required"))
+                if sent:
+                    root.after(1000, root.destroy)
                 return
             root.after(300, tick)
         except Exception:
@@ -233,6 +289,7 @@ def main():
     if a.resume:
         cmd += ["-ResumeRun", str(a.resume)]
     store = latch_path(day).parent
+    claim_resume(day, store, a.resume)
     logs = store / "logs"
     logs.mkdir(exist_ok=True)
     if logs.is_symlink():

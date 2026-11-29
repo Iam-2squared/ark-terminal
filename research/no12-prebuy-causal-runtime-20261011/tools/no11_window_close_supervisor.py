@@ -63,7 +63,10 @@ def claim_resume(day, root, run):
         return
     permit = root / ("WINDOW-CLOSE-" + day + ".resume.json")
     body = json.loads(permit.read_text(encoding="utf-8-sig"))
-    if run is None or str(run.resolve()) != body.get("runRoot"):
+    expected = Path(body.get("runRoot", ""))
+    if (run is None or not run.is_absolute() or not expected.is_absolute()
+            or run.is_symlink() or expected.is_symlink()
+            or run.resolve(strict=True) != expected.resolve(strict=True)):
         raise ValueError("RESUME_RUN_MISMATCH")
     if stop_requested(day, root):
         raise ValueError("RESUME_STOP_ALREADY_REQUESTED")

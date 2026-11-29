@@ -9,6 +9,7 @@ UI = MORNING + "Start-No11OneClick.ps1"
 STANDBY = MORNING + "Start-No11PreopenStandby.ps1"
 OPERATOR = BASE + "windows/Run-No11ReceivedSessionOperatorLive.ps1"
 CONTROLLER = BASE + "tools/no11_received_session_controller.py"
+NATIVE = BASE + "windows/Start-No11UnifiedLauncher.ps1"
 
 PS_LATCH = r"""$arkCloseDay=[DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(9)).ToString('yyyy-MM-dd')
 $arkCloseLatch=Join-Path (Join-Path $env:LOCALAPPDATA 'ArkTerminal\No12\unified-launcher') ('WINDOW-CLOSE-'+$arkCloseDay+'.stop')
@@ -54,8 +55,23 @@ if(-not $PreflightOnly -and $env:ARK_NO11_DETACHED_OPERATOR -cne '1'){
  exit $sv.ExitCode
 }
 """
+STOP_DISPLAY = r"""  # Read-only status; no new resume permission.
+  $closeInfo=Join-Path $PSScriptRoot 'no11_window_close_display.py'
+  if(Test-Path -LiteralPath $closeInfo -PathType Leaf){
+   $closeLines=@(& $python -B -X utf8 $closeInfo --store $store)
+   if($LASTEXITCODE -ne 0 -or $closeLines.Count -ne 1){throw 'WINDOW_CLOSE_STATUS_UNVERIFIED'}
+   $closeState=$closeLines[0]
+   if($closeState -ne 'NONE'){
+    $trading=$closeState
+    $recovery='Same-day restart: review required'
+    $preopen=$false
+    $s.canRequestTrade=$false
+   }
+  }
+"""
 EDITS = {
  UI: (
+  ("  $status.Text=(\'SESSION     \'", STOP_DISPLAY + "  $status.Text=(\'SESSION     \'"),
   ("$trade.Add_Click({", "$script:closeTradeRequested=$false\n$trade.Add_Click({"),
   ("  $id=StartOriginal 'Trade'", "  $script:closeTradeRequested=$true\n  $id=StartOriginal 'Trade'"),
   ("$form.Add_FormClosed({$timer.Stop()})", UI_CLOSE + "$form.Add_FormClosed({$timer.Stop()})"),
@@ -66,6 +82,9 @@ EDITS = {
   ("  Start-Sleep -Milliseconds 500\n", STANDBY_CHECK + "  Start-Sleep -Milliseconds 500\n"),
   (" $launchClock=Clock\n", STANDBY_CHECK + " $launchClock=Clock\n"),
   (" $native=Start-Process -FilePath", STANDBY_CHECK + " $native=Start-Process -FilePath"),
+ ),
+ NATIVE: (
+  (" $process=Start-Process -FilePath 'powershell.exe' -ArgumentList ($cmd -join ' ') -WorkingDirectory $PSScriptRoot -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru", " $window=@{}\n if($kind -ceq 'TRADE'){$window.WindowStyle='Hidden'}\n $process=Start-Process -FilePath 'powershell.exe' -ArgumentList ($cmd -join ' ') -WorkingDirectory $PSScriptRoot -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru @window"),
  ),
  OPERATOR: (
   ("$child=$null;$stop='';$exitCode=2", OPERATOR_WRAPPER + PS_LATCH + "$child=$null;$stop='';$exitCode=2"),
@@ -86,7 +105,7 @@ def transform(path, raw):
     text = raw.decode("utf-8-sig")
     crlf = "\r\n" in text
     src = text.replace("\r\n", "\n")
-    if "\r" in src:
+    if "ARK_WINDOW_CLOSE_STAGE_V2" in src or "\r" in src:
         raise ValueError("UNKNOWN_LINE_ENDINGS")
     out = src
     for old, new in EDITS[path]:
@@ -102,6 +121,7 @@ def transform(path, raw):
         raise ValueError("NONREVERSIBLE")
     if path.endswith(".py"):
         ast.parse(out)
+    out = ("# ARK_WINDOW_CLOSE_STAGE_V2\n" + out) if not out.startswith("#!") else out.replace("\n", "\n# ARK_WINDOW_CLOSE_STAGE_V2\n", 1)
     return bom + (out.replace("\n", "\r\n") if crlf else out).encode()
 
 def main():

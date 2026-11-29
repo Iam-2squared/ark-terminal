@@ -1,0 +1,36 @@
+name: No11 graceful window close offline
+on:
+  pull_request:
+    branches: [fix/no11-reserved-web-open-20261129]
+  push:
+    branches: [fix/no11-graceful-window-close-20261130]
+permissions:
+  contents: read
+jobs:
+  offline:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Stop and owner handle tests
+        run: python -B -m unittest discover -s research/no11-morning-master-20261103 -p test_no11_graceful_close.py -v
+      - name: Stage original sources (isolated CI checkout)
+        run: python -B research/no11-morning-master-20261103/no11_graceful_close_stage.py --staging-checkout .
+      - name: Parse patched PowerShell scripts
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $paths=@('research/no11-morning-master-20261103/Start-No11OneClick.ps1','research/no11-morning-master-20261103/Start-No11PreopenStandby.ps1','research/no12-prebuy-causal-runtime-20261011/windows/Run-No11ReceivedSessionOperatorLive.ps1')
+          foreach($path in $paths){
+            $tok=$null;$err=$null
+            [void][Management.Automation.Language.Parser]::ParseFile($path,[ref]$tok,[ref]$err)
+            if(@($err).Count){$err | Out-String | Write-Host;throw 'POWERSHELL_PARSE_FAILED'}
+          }
+          'ORDER_TRANSMISSION=False'

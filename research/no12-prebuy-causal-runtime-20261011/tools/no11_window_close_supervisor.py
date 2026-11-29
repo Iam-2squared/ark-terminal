@@ -90,6 +90,121 @@ def supervise(owner, launch, stopped, signal, sleep=time.sleep):
     # Only the child's actual exit status establishes success.
     return child.returncode
 
+def confirm_close(confirm, signal):
+    """No means no side effect; yes only requests cooperative stop."""
+    if not confirm():
+        return False
+    signal()
+    return True
+
+
+def completion(day, token, pid, code, store):
+    """Publish only after the original operator child has actually exited."""
+    if not stop_requested(day, store):
+        return
+    body = {"schemaId": "ARK_WINDOW_CLOSE_COMPLETION_V1", "sessionDate": day,
+            "token": token, "operatorPid": pid, "exitCode": code,
+            "stopConfirmed": code == 0, "brokerOrdersCancelled": False,
+            "resumeAuthorized": False}
+    path = Path(store) / ("WINDOW-CLOSE-" + day + "-" + token + ".result.json")
+    with path.open("x", encoding="utf-8") as out:
+        json.dump(body, out, separators=(",", ":"))
+        out.write("\n")
+        out.flush()
+        os.fsync(out.fileno())
+
+
+def managed_window(owner, launch, day, store, log, token):
+    # A real managed window can cancel WM_CLOSE; a native console cannot
+    # reliably veto CTRL_CLOSE_EVENT. No LIVE child before Tk is available.
+    import tkinter as tk
+    from tkinter import messagebox
+    root = tk.Tk()
+    root.title("ARK Terminal - LIVE console")
+    root.geometry("900x510")
+    root.configure(bg="#101214")
+    state = tk.StringVar(value="STARTING")
+    tk.Label(root, textvariable=state, fg="#d2e7ef", bg="#101214",
+             font=("Segoe UI", 12), anchor="w").pack(fill="x", padx=12, pady=8)
+    pane = tk.Text(root, bg="#101214", fg="#e4e4e4", font=("Consolas", 10),
+                   state="disabled", wrap="none")
+    pane.pack(fill="both", expand=True, padx=8, pady=8)
+    finished = False
+    child = None
+    sent = False
+    result = 2
+
+    def signal():
+        nonlocal sent
+        request_stop(day, store)
+        sent = True
+        state.set("STOPPING - waiting for cleanup")
+
+    def close():
+        if finished:
+            root.destroy()
+            return
+        if sent:
+            messagebox.showinfo("ARK", "停止処理中です。終了確認までお待ちください。", parent=root)
+            return
+        try:
+            confirm_close(lambda: messagebox.askyesno(
+                "ARK - 停止確認", "ARKを停止しますか？\n発注済みの注文・保有株は自動で取り消し・売却しません。",
+                parent=root, default="no"), signal)
+        except OSError:
+            state.set("STOP REQUEST FAILED - check engine manually")
+
+    root.protocol("WM_DELETE_WINDOW", close)
+
+    def tick():
+        nonlocal finished, result
+        try:
+            if not sent and (not owner.alive() or stop_requested(day, store)):
+                signal()
+            if log.exists():
+                with log.open("rb") as f:
+                    f.seek(max(0, log.stat().st_size - 32768))
+                    tail = f.read().decode("utf-8", errors="replace")
+                pane.configure(state="normal")
+                pane.delete("1.0", "end")
+                pane.insert("end", tail)
+                pane.see("end")
+                pane.configure(state="disabled")
+            code = child.poll()
+            if code is not None:
+                completion(day, token, child.pid, code, store)
+                result = code
+                finished = True
+                state.set("STOPPED - review before resume" if sent and code == 0 else
+                          ("OPERATOR EXITED" if code == 0 else "STOP UNVERIFIED - review required"))
+                return
+            root.after(300, tick)
+        except Exception:
+            # UI failures must not silently leave a running engine.
+            try:
+                signal()
+            finally:
+                root.quit()
+
+    try:
+        if stop_requested(day, store) or not owner.alive():
+            request_stop(day, store)
+            root.destroy()
+            return 0
+        child = launch()
+        state.set("RUNNING - close to request stop")
+        root.after(100, tick)
+        root.mainloop()
+        if not finished:
+            request_stop(day, store)
+            result = child.wait()
+            completion(day, token, child.pid, result, store)
+        return result
+    finally:
+        if child is not None and child.poll() is None:
+            request_stop(day, store)
+            child.wait()
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--owner", type=int, required=True)
@@ -133,7 +248,7 @@ def main():
                                         stdout=out, stderr=subprocess.STDOUT,
                                         creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
                                         close_fds=True)
-            return supervise(owner, launch, lambda: stop_requested(day), lambda: request_stop(day))
+            return managed_window(owner, launch, day, store, log, token)
     finally:
         owner.close()
 

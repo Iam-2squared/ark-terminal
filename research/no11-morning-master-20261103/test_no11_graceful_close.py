@@ -1,4 +1,6 @@
 import os
+import json
+import no11_window_close_display as display
 from pathlib import Path
 import subprocess
 import sys
@@ -67,6 +69,42 @@ class CloseTests(unittest.TestCase):
         signal = Mock()
         self.assertEqual(s.supervise(owner, lambda: child, stop, signal, sleep=lambda _: None), 2)
         signal.assert_called_once()
+
+    def test_confirmation_no_does_not_stop(self):
+        signal = Mock()
+        self.assertFalse(s.confirm_close(lambda: False, signal))
+        signal.assert_not_called()
+        self.assertTrue(s.confirm_close(lambda: True, signal))
+        signal.assert_called_once()
+
+    def test_status_waits_for_actual_completion(self):
+        day = "2026-11-30"
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            self.assertEqual(display.inspect(store, day), "NONE")
+            s.request_stop(day, store)
+            self.assertEqual(display.inspect(store, day), "STOPPING / AWAITING CONFIRMATION")
+            s.completion(day, "a"*32, 123, 0, store)
+            self.assertEqual(display.inspect(store, day), "STOPPED / RESUME CHECK REQUIRED")
+            self.assertEqual(display.inspect(store, "2026-12-01"), "NONE")
+
+    def test_failure_never_reports_stopped(self):
+        day = "2026-11-30"
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            s.request_stop(day, store)
+            s.completion(day, "b"*32, 123, 2, store)
+            self.assertEqual(display.inspect(store, day), "STOP UNVERIFIED")
+
+    def test_standby_ack_cannot_override_native_claim(self):
+        day = "2026-11-30"
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            s.request_stop(day, store)
+            (store / ("WINDOW-CLOSE-" + day + ".standby-stopped")).write_bytes(b"STOPPED_BEFORE_CLAIM\n")
+            self.assertEqual(display.inspect(store, day), "STANDBY STOPPED / RESUME CHECK REQUIRED")
+            (store / ("PREOPEN-" + day + ".execution-claimed")).touch()
+            self.assertEqual(display.inspect(store, day), "STOP UNVERIFIED")
 
     @unittest.skipUnless(os.name == "nt", "Windows process handles")
     def test_actual_windows_owner_handle_and_cooperative_detached_child(self):

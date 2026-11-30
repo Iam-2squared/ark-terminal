@@ -98,10 +98,15 @@ def reservation(store, clock, home):
     need(r.get("standbyRunnerSha256") == sha(safe(home / WORKER).read_bytes()), "WORKER_CHANGED")
     return day, r
 
+def viewer_window(clock):
+    # Read-only viewer startup may finish during the existing reservation grace period.
+    # This does not extend Arm, Trade, order approval or any other execution window.
+    return clock.utcoffset() == timedelta(hours=9) and clock.weekday() < 5 and "06:00:00" <= clock.strftime("%H:%M:%S") < "09:02:00"
+
 def open_view(store):
     need(os.name == "nt", "WINDOWS_ONLY")
     clock = datetime.now(JST)
-    need(clock.weekday() < 5 and "06:00:00" <= clock.strftime("%H:%M:%S") < "09:00:00", "PREOPEN_ONLY")
+    need(viewer_window(clock), "PREOPEN_ONLY")
     home = Path(__file__).resolve().parent
     day, req = reservation(store, clock, home)
     b, s, backend, page = settings(store)

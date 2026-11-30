@@ -24,6 +24,20 @@ class PreopenBrowser(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.patch(after)
 
+    def test_readonly_viewer_grace_window(self):
+        for clock, allowed in (
+            ("2026-11-30T05:59:59+09:00", False),
+            ("2026-11-30T06:00:00+09:00", True),
+            ("2026-11-30T08:59:59+09:00", True),
+            ("2026-11-30T09:00:00+09:00", True),
+            ("2026-11-30T09:01:32+09:00", True),
+            ("2026-11-30T09:01:59+09:00", True),
+            ("2026-11-30T09:02:00+09:00", False),
+            ("2026-11-29T08:30:00+09:00", False),
+            ("2026-11-30T08:30:00+00:00", False),
+        ):
+            self.assertEqual(p.viewer_window(datetime.fromisoformat(clock)), allowed, clock)
+
     def test_reservation_only_same_day_and_no_order_authority(self):
         with tempfile.TemporaryDirectory() as d:
             home = Path(d)

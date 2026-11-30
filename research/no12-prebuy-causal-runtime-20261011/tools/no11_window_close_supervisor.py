@@ -192,8 +192,12 @@ def completion(day, token, pid, code, store, config=None):
             "token": token, "operatorPid": pid, "exitCode": code,
             "stopConfirmed": code == 0, "brokerOrdersCancelled": False,
             "resumeAuthorized": False}
-    if config is not None and code == 0:
-        body.update(closed_attempt_binding(config, day))
+    if code == 0:
+        binding = closed_attempt_binding(config, day) if config is not None else {}
+        body.update(binding)
+        # Process exit is not proof of collector closure. No positive stop
+        # confirmation without the bound CLOSED attempt.
+        body["stopConfirmed"] = bool(binding)
     path = Path(store) / ("WINDOW-CLOSE-" + day + resume_generation(day, Path(store)) + "-" + token + ".result.json")
     with path.open("x", encoding="utf-8") as out:
         json.dump(body, out, separators=(",", ":"))

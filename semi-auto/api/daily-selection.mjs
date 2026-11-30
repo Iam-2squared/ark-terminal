@@ -25,7 +25,7 @@ export default async function handler(req,res){
  const seed=JSON.parse(fs.readFileSync(path.join(process.cwd(),'week-seed.json'),'utf8'));
  if(req.method==='GET'&&typeof req.query?.session==='string')return res.status(200).json({saved:await readSelection(req.query.session,blob)});
  const t=target(seed,o.jstNow());
- if(req.method==='GET')return res.status(200).json({...t,weeklyCount:seed.weekly.length,yahooEnabled:process.env.ARK_YAHOO_ACCESS_CONFIRMED==='true',storageReady:!!process.env.BLOB_READ_WRITE_TOKEN});
+ if(req.method==='GET')return res.status(200).json({...t,comparisonDate:o.previousJpxCashTradingDays(t.asOf,1)[0],weeklyCount:seed.weekly.length,yahooEnabled:process.env.ARK_YAHOO_ACCESS_CONFIRMED==='true',storageReady:!!process.env.BLOB_READ_WRITE_TOKEN});
  if(req.method!=='POST')return res.status(405).json({error:'METHOD'});
  const input=typeof req.body==='string'?JSON.parse(req.body):req.body;
  if(!input||input.asOf!==t.asOf||input.session!==t.session||!Array.isArray(input.observations)||JSON.stringify(input).length>3500000)throw Error('INPUT_OR_TARGET_INVALID');

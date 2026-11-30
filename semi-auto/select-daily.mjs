@@ -38,7 +38,9 @@ export function selectDaily({seed,asOf,session,observations},o){
  const mask={schemaId:o.OBSERVED_PASS_GATE_ID,asOfSession:asOf,planId:sourceId,source:'YAHOO_UNOFFICIAL_DAILY_G1_PROVISIONAL_NOT_RSS',observedPassSymbols:pass,observedPassCount:pass.length,strictNoUnknownFallback:true,shadowOnly:true,productionReady:false,orderTransmission:false,priceBasisCertified:false,corporateActionsCertified:false};
  const chart=o.makeNo11G1Chart50Plan({mask,priorityRows,sessionDate:session});
  const selected=o.validateNo11Chart50Plan({chartPlan:chart,mask,sessionDate:session});
- return {schema:'ARK_SEMI_AUTO_DAILY_SELECTION_V1',asOf,session,weeklyCount:seed.weekly.length,counts,selected:[...selected],selectionMethod:chart.selectionMethod,originalCommit:PIN,sourceId,chartPlanSha256:chart.planSha256,source:'YAHOO_UNOFFICIAL_RESEARCH',priceBasisCertified:false,rssParityVerified:false,minuteArchiveExclusionApplied:false,masterScopeApplied:false,productionReady:false,orderTransmission:false};
+ const previous=o.previousJpxCashTradingDays(asOf,1)[0];
+ const closeQuotes=selected.flatMap(symbol=>{const rows=map.get(symbol).rows,a=Number(rows.find(r=>r.session===asOf)?.close),b=Number(rows.find(r=>r.session===previous)?.close);return Number.isFinite(a)&&a>0&&Number.isFinite(b)&&b>0?[{symbol,price:a,previousClose:b,changePct:100*(a/b-1),marketTime:asOf+'T15:30:00+09:00',currency:'JPY',kind:'PREVIOUS_CLOSE',comparisonDate:previous}]:[]});
+ return {schema:'ARK_SEMI_AUTO_DAILY_SELECTION_V1',asOf,session,closeQuotes,weeklyCount:seed.weekly.length,counts,selected:[...selected],selectionMethod:chart.selectionMethod,originalCommit:PIN,sourceId,chartPlanSha256:chart.planSha256,source:'YAHOO_UNOFFICIAL_RESEARCH',priceBasisCertified:false,rssParityVerified:false,minuteArchiveExclusionApplied:false,masterScopeApplied:false,productionReady:false,orderTransmission:false};
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===path.resolve(new URL(import.meta.url).pathname)){
  const [root,input,out]=process.argv.slice(2);

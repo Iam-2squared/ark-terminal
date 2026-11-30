@@ -23,13 +23,34 @@ def quote_from_info(symbol, info, now):
     except (ValueError,TypeError,KeyError,OverflowError,OSError):
         return {"symbol":symbol,"status":"UNAVAILABLE"}
 
-def collect_quotes(yf,seed,symbols):
+def previous_close_quote(ticker,symbol,asof,comparison):
+    frame=ticker.history(start=comparison.isoformat(),end=(asof+timedelta(days=1)).isoformat(),interval="1d",auto_adjust=False,back_adjust=False,repair=False,actions=True,rounding=False,raise_errors=True,timeout=20)
+    rows={idx.date():row for idx,row in frame.iterrows()}
+    try:
+        price=float(rows[asof]["Close"]); prev=float(rows[comparison]["Close"])
+        if not all(math.isfinite(v) and v>0 for v in (price,prev)): raise ValueError("CLOSE_INVALID")
+        return {"symbol":symbol,"price":price,"previousClose":prev,"changePct":100*(price/prev-1),"marketTime":asof.isoformat()+"T15:30:00+09:00","currency":"JPY","kind":"PREVIOUS_CLOSE","comparisonDate":comparison.isoformat()}
+    except (ValueError,KeyError,TypeError):
+        return {"symbol":symbol,"status":"UNAVAILABLE"}
+
+def collect_quotes(yf,seed,symbols,req):
     if not isinstance(symbols,list) or not 1<=len(symbols)<=BATCH_LIMIT or not all(isinstance(s,str) and re.fullmatch(r"[0-9A-Z]{4}\.T",s) and s in seed["weekly"] for s in symbols) or len(set(symbols))!=len(symbols):
         raise ValueError("QUOTE_SCOPE")
+    now=datetime.now(collector.JST)
+    preopen=now.hour<9
+    if preopen:
+        asof,comparison=date.fromisoformat(req["asOf"]),date.fromisoformat(req["comparisonDate"])
+        if not comparison<asof<now.date() or (now.date()-comparison).days>14: raise ValueError("CLOSE_DATES")
     out=[]
     for i,s in enumerate(symbols):
-        info=yf.Ticker(s).get_info()
-        out.append(quote_from_info(s,info,datetime.now(collector.JST)))
+        ticker=yf.Ticker(s)
+        if preopen:
+            out.append(previous_close_quote(ticker,s,asof,comparison))
+        else:
+            q=quote_from_info(s,ticker.get_info(),datetime.now(collector.JST))
+            if q.get("marketTime","")[:10]==now.date().isoformat(): q["kind"]="CURRENT"
+            elif q.get("marketTime"): q={"symbol":s,"status":"UNAVAILABLE"}
+            out.append(q)
         if i+1<len(symbols): time.sleep(1)
     return out
 
@@ -106,7 +127,7 @@ class handler(BaseHTTPRequestHandler):
             if req.get("action")=="quotes":
                 import yfinance as yf
                 if yf.__version__!=collector.VERSION: raise ValueError("YFINANCE_VERSION_MISMATCH")
-                return self.send(200,{"quotes":collect_quotes(yf,seed,req["symbols"]),"source":"YFINANCE_UNOFFICIAL_QUOTE","realTimeCertified":False})
+                return self.send(200,{"quotes":collect_quotes(yf,seed,req["symbols"],req),"source":"YFINANCE_UNOFFICIAL_QUOTE","realTimeCertified":False})
             asof,session=date.fromisoformat(req["asOf"]),date.fromisoformat(req["session"])
             syms=collector.validate_seed(seed,asof,session)
             offset=req["offset"]

@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import * as blob from '@vercel/blob';
+import {saveSelection,readSelection} from '../selection-storage.mjs';
 import path from 'node:path';
 import {selectDaily} from '../select-daily.mjs';
 import * as calendar from '../original/runtime/jpx_cash_calendar_2026_2027.mjs';
@@ -21,12 +23,15 @@ export default function handler(req,res){
  if(process.env.VERCEL_ENV!=='preview')return res.status(403).json({error:'PREVIEW_ONLY'});
  try{
  const seed=JSON.parse(fs.readFileSync(path.join(process.cwd(),'week-seed.json'),'utf8'));
+ if(req.method==='GET'&&typeof req.query?.session==='string')return res.status(200).json({saved:await readSelection(req.query.session,blob)});
  const t=target(seed,o.jstNow());
- if(req.method==='GET')return res.status(200).json({...t,weeklyCount:seed.weekly.length,yahooEnabled:process.env.ARK_YAHOO_ACCESS_CONFIRMED==='true'});
+ if(req.method==='GET')return res.status(200).json({...t,weeklyCount:seed.weekly.length,yahooEnabled:process.env.ARK_YAHOO_ACCESS_CONFIRMED==='true',storageReady:!!process.env.BLOB_READ_WRITE_TOKEN});
  if(req.method!=='POST')return res.status(405).json({error:'METHOD'});
  const input=typeof req.body==='string'?JSON.parse(req.body):req.body;
  if(!input||input.asOf!==t.asOf||input.session!==t.session||!Array.isArray(input.observations)||JSON.stringify(input).length>3500000)throw Error('INPUT_OR_TARGET_INVALID');
  const result=selectDaily({seed,...t,observations:input.observations},o);
- return res.status(200).json(result);
+ const saved=await saveSelection(result,blob);
+ console.info('ARK_PRIVATE_SELECTION_SAVED '+JSON.stringify({session:saved.session,asOf:saved.asOf,counts:saved.counts,selected:saved.selected,chartPlanSha256:saved.chartPlanSha256,savedAt:saved.savedAt}));
+ return res.status(200).json(saved);
  }catch(e){return res.status(400).json({error:/^[A-Z0-9_]{1,120}$/.test(e.message)?e.message:'SELECTION_FAILED'});}
 }

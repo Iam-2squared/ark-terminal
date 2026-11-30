@@ -34,6 +34,24 @@ UI_CLOSE = r"""$form.Add_FormClosing({
     $_.CommandLine -match 'Start-No11PreopenStandby[.]ps1|Start-No11UnifiedLauncher[.]ps1|Run-No11ReceivedSessionOperatorLive[.]ps1|no11_received_session_controller[.]py|no11_window_close_supervisor[.]py|Resume-No11SameSession[.]ps1|Probe-No11Chart50ContinuousReadOnly[.]ps1|Invoke-No11MsiiOrder' -and
     $_.CommandLine -notmatch 'no11_live_ui2_readonly[.]py'
   })
+  # A completed cooperative stop can release the UI, but historical request
+  # flags alone must not create another stop generation.
+  $closeInfo=Join-Path $PSScriptRoot 'no11_window_close_display.py'
+  Need (Test-Path -LiteralPath $closeInfo -PathType Leaf) 'WINDOW_CLOSE_DISPLAY_MISSING'
+  $closeLines=@(& $python -B -X utf8 $closeInfo --store $store)
+  Need ($LASTEXITCODE -eq 0 -and $closeLines.Count -eq 1) 'WINDOW_CLOSE_STATUS_UNVERIFIED'
+  $closeState=[string]$closeLines[0]
+  $verifiedStopped=($closeState -in @('STOPPED / RESUME CHECK REQUIRED','RESUME AVAILABLE','STANDBY STOPPED / RESUME CHECK REQUIRED','STOPPED / RESUME LIMIT REACHED'))
+  if($verifiedStopped -and $running.Count -eq 0){
+   $script:closeTradeRequested=$false
+   $script:closeResumeRequested=$false
+   $pending=$false
+  }
+  if($closeState -in @('STOPPING / AWAITING CONFIRMATION','STOP UNVERIFIED')){
+   $eventArgs.Cancel=$true
+   $status.Text=$closeState
+   return
+  }
   if($script:closeTradeRequested -or $script:closeResumeRequested -or $pending -or $running.Count -gt 0){
    $answer=[System.Windows.Forms.MessageBox]::Show(
     (-join [char[]]@(0x41,0x52,0x4b,0x3092,0x505c,0x6b62,0x3057,0x307e,0x3059,0x304b,0xff1f,0x20,0x767a,0x6ce8,0x6e08,0x307f,0x306e,0x6ce8,0x6587,0x30fb,0x4fdd,0x6709,0x682a,0x306f,0x81ea,0x52d5,0x3067,0x53d6,0x308a,0x6d88,0x3057,0x30fb,0x58f2,0x5374,0x3057,0x307e,0x305b,0x3093,0x3002)),
@@ -45,6 +63,13 @@ UI_CLOSE = r"""$form.Add_FormClosing({
     $f=[IO.File]::Open($stopPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try{$data=[Text.Encoding]::ASCII.GetBytes('STOP'+[char]10);$f.Write($data,0,$data.Length);$f.Flush($true)}finally{$f.Dispose()}
    }catch [IO.IOException]{if(-not (Test-Path -LiteralPath $stopPath -PathType Leaf)){throw}}
+   # Do not close the white UI merely because a stop was requested.
+   # The operator can close again after independent completion evidence.
+   $eventArgs.Cancel=$true
+   $trade.Enabled=$false
+   $review.Enabled=$false
+   $status.Text='STOPPING / AWAITING CONFIRMATION'
+   return
   }else{
    # Preserve the already accepted idle OneClick confirmation. No latch is written.
    $answer=[System.Windows.Forms.MessageBox]::Show(

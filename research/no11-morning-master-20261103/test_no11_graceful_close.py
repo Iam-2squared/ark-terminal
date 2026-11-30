@@ -30,6 +30,15 @@ class CloseTests(unittest.TestCase):
         self.assertIn('$eventArgs.Cancel=$true', idle)
         self.assertNotIn('CreateNew', idle)
 
+    def test_white_close_does_not_use_historical_launch_marker_as_liveness(self):
+        close = stage.UI_CLOSE
+        self.assertNotIn("'.launch.json'", close)
+        self.assertIn("'.execution-claimed'", close)
+        self.assertIn("$closeClock -lt '09:02:00'", close)
+        self.assertIn('Get-CimInstance Win32_Process -ErrorAction Stop', close)
+        self.assertIn('CLOSE_PROCESS_UNREADABLE', close)
+        self.assertIn('$pending -or $running.Count -gt 0', close)
+
     def test_same_day_latch_exclusive(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)

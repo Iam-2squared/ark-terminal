@@ -1,0 +1,25 @@
+name: Semi-auto original selector offline tests
+on:
+  push:
+    branches: [feature/no11-semi-auto-ui]
+    paths:
+      - 'semi-auto/**'
+      - '.github/workflows/semi-auto-offline.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: semi-auto
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8d7f610d31815ac237724a99c5d504e02f9bc9a9
+          path: original
+          persist-credentials: false
+          sparse-checkout: research/no12-prebuy-causal-runtime-20261011
+      - run: node semi-auto/test-select-daily.mjs original
+      - run: python -m py_compile semi-auto/collect-yahoo.py

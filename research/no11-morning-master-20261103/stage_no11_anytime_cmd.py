@@ -120,7 +120,7 @@ exit /b %ERRORLEVEL%
 :APPLY
 echo Confirm ALL: ARK, OneClick and nightly are STOPPED.
 echo Confirm broker orders, fills and holdings independently checked.
-echo Only use OUTSIDE 08:00-15:40 JST. Never remove claims or receipts.
+echo Maintenance is clock-independent. Never remove claims or receipts.
 choice /C YN /N /M "Confirm broker orders/fills/positions reviewed and ARK stopped? Y/N: "
 if errorlevel 2 exit /b 2
 if not errorlevel 1 exit /b 2

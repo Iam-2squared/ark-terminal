@@ -108,7 +108,7 @@ class CloseTests(unittest.TestCase):
             s.request_stop(day, store)
             self.assertEqual(display.inspect(store, day), "STOPPING / AWAITING CONFIRMATION")
             s.completion(day, "a"*32, 123, 0, store)
-            self.assertEqual(display.inspect(store, day), "STOPPED / RESUME CHECK REQUIRED")
+            self.assertEqual(display.inspect(store, day), "STOP UNVERIFIED")
             self.assertEqual(display.inspect(store, "2026-12-01"), "NONE")
 
     def test_failure_never_reports_stopped(self):
@@ -182,7 +182,7 @@ class CloseTests(unittest.TestCase):
                 self.assertTrue(s.stop_requested(day,root))
                 s.completion(day,"d"*32,456,0,root)
             self.assertEqual(original.read_bytes(),b"STOP\n")
-            self.assertEqual(display.inspect(root,day),"STOPPED / RESUME LIMIT REACHED")
+            self.assertEqual(display.inspect(root,day),"STOP UNVERIFIED")
 
     @unittest.skipUnless(os.name == "nt", "Windows process handles")
     def test_actual_windows_owner_handle_and_cooperative_detached_child(self):

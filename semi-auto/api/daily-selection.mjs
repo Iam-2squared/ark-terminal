@@ -18,7 +18,7 @@ function target(seed,now){
  if(session<seed.weekStart||session>seed.weekEnd)throw Error('WEEK_SEED_EXPIRED');
  return {asOf,session};
 }
-export default function handler(req,res){
+export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
  if(process.env.VERCEL_ENV!=='preview')return res.status(403).json({error:'PREVIEW_ONLY'});
  try{

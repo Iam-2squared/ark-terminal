@@ -56,9 +56,21 @@ class WeeklyScopeBootstrapTests(TestCase):
             bad=dict(self.config);bad[field]=str(outside)
             with self.assertRaisesRegex(ValueError,'WEEKLY_SCOPE_RECEIPTS_AND_DAILY_RUN'):
                 bootstrap.validate_config(bad)
-        bad=dict(self.config,weeklySourceRun=str(self.daily))
-        with self.assertRaisesRegex(ValueError,'WEEKLY_SCOPE_RECEIPTS_AND_DAILY_RUN'):
-            bootstrap.validate_config(bad)
+
+    def test_same_directory_requires_native_proof(self):
+        same=dict(self.config,weeklySourceRun=str(self.daily))
+        # Real empty synthetic sources must still be rejected by the native gate.
+        with self.assertRaisesRegex(ValueError,'SOURCE_EXPORT_OR_VALIDATION_FAILED'):
+            bootstrap.validate_config(same)
+        with mock.patch.object(bootstrap,'command_output',return_value='NO11_WEEKLY_SHADOW_SCOPE=BLOCKED'):
+            with self.assertRaisesRegex(ValueError,'WEEKLY_SCOPE_G1_CHART_NOT_VERIFIED'):
+                bootstrap.validate_config(same)
+        with mock.patch.object(bootstrap,'command_output',return_value=
+                'NO11_WEEKLY_SHADOW_SCOPE=PASS_OBSERVED_NOT_EXTERNALLY_REVIEWED\n') as call:
+            cfg=bootstrap.validate_config(same)
+            self.assertEqual(cfg['weeklySourceRun'],str(self.daily))
+            self.assertFalse(cfg['orderTransmission'])
+            call.assert_called_once()
 
     def test_actual_validator_must_return_exact_success_and_only_returns_pinned_files(self):
         cfg=bootstrap.validate_config(self.config)

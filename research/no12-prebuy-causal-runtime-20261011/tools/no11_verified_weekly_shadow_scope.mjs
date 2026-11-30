@@ -7,11 +7,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {verifyWeeklySource,tradingGap,verifyFridayCarry,holidayCompletedSessionWindow} from './no11_weekly_g1_refresh.mjs';
 import {YAHOO_SOURCE} from './no11_yahoo_weekly_seed.mjs';
 import {codeIdentity,loadCaptures} from './no11_rss_daily_trend_census.mjs';
-import {DAILY_PLAN_SCHEMA,requiredDailySessions,summarizeDailyCaptures}
+import {DAILY_PLAN_SCHEMA,ORIGINAL_SYMBOLS_SHA256,requiredDailySessions,summarizeDailyCaptures}
  from '../runtime/no11_rss_daily_trend_census.mjs';
 import {makeObservedPassWatchMask} from '../runtime/no11_observed_pass_watch_gate.mjs';
 import {validateNo11Chart50Plan} from '../runtime/no11_rss_chart_50_prescreen.mjs';
@@ -46,6 +47,36 @@ function receiptName(file,prefix,bytes){
  const match=name.match(pattern);
  need(match!==null&&sha(bytes).startsWith(match[1]),'RECEIPT_HASH_MISMATCH');
 }
+export function fullFridayIdentity({run,seed,asOf,plan,weekly,sessionDate,expectedSessions,codeSha256,originalSymbolsSha256}){
+ need(run===seed,'DISTINCT_SOURCE_NOT_FULL_FRIDAY');
+ need(new Date(asOf+'T00:00:00Z').getUTCDay()===5,'PREVIOUS_SESSION_NOT_FRIDAY');
+ need(plan.asOfSession===asOf&&weekly.plan.asOfSession===asOf&&sessionDate>asOf,'SESSION_DATE');
+ need(plan.schemaId==='ARK_NO11_RSS_DAILY_CENSUS_PLAN_V1'&&
+  plan.refreshSchemaId===undefined&&plan.weeklySource===undefined&&
+  plan.yahooFridayRssConfirmation===undefined&&plan.sourceProvider===undefined&&
+  plan.priceBasisCertified===false&&plan.productionReady===false&&plan.orderTransmission===false,
+  'FULL_MARKET_PLAN_REQUIRED');
+ const {planId,...body}=plan;
+ need(planId===sha(JSON.stringify(body))&&planId===weekly.plan.planId&&
+  plan.codeSha256===codeSha256&&plan.sourceSymbolsSha256===originalSymbolsSha256&&
+  Array.isArray(plan.symbols)&&plan.symbols.length===4328&&new Set(plan.symbols).size===4328&&
+  isDeepStrictEqual(plan.expectedSessions,expectedSessions),'PLAN_LINEAGE');
+}
+export function receiptsMatch({plan,mask,expectedMask,chart,sessionDate,sourceNames,observedCount,validateChart}){
+ const recomputed={...expectedMask,sourceManifestSha256:sha(JSON.stringify(sourceNames))};
+ need(isDeepStrictEqual(mask,recomputed),'MASK_NOT_ORIGINAL_RECOMPUTATION');
+ need(chart.schemaId==='ARK_NO11_CHART50_PRIVATE_EXPORT_RECEIPT_V1'&&
+  ['NO_ACCOUNT_STATE_SUPPLIED_CAPACITY_ONLY','USER_SUPPLIED_PRIVATE_PINS_NOT_BROKER_CERTIFIED'].includes(chart.source)&&
+  chart.originalSourceCaptured===observedCount&&observedCount===plan.symbols.length&&
+  chart.noRecapture===true&&chart.accountPositionsBrokerVerified===false&&
+  chart.actualChartFunctionOccupancyVerified===false&&chart.selectedRankingEconomicEquivalenceVerified===false&&
+  chart.selectorLiveConnected===false&&chart.shadowOnly===true&&chart.productionReady===false&&chart.orderTransmission===false,
+  'FULL_MARKET_CHART_RECEIPT_REQUIRED');
+ const selected=validateChart({chartPlan:chart.chartPlan,mask,sessionDate});
+ need(selected.length>=1&&selected.length<=47,'CHART_CAPACITY');
+ return selected.length;
+}
+
 export function verifyWeeklyShadowScope({runDir,seedDir,maskFile,chartFile,sessionDate}){
  const run=privatePath(runDir,true),seed=privatePath(seedDir,true);
  const maskPath=privatePath(maskFile),chartPath=privatePath(chartFile);
@@ -55,6 +86,29 @@ export function verifyWeeklyShadowScope({runDir,seedDir,maskFile,chartFile,sessi
  const asOf=previousJpxCashTradingDays(sessionDate,1)[0];
  const weekly=verifyWeeklySource(seed);
  const plan=read(path.join(run,'plan.json')).value;
+ // Same-directory is only admissible for the independently audited original
+ // full Friday RSS census; ordinary distinct-source lineage remains unchanged.
+ if(run===seed){
+  fullFridayIdentity({run,seed,asOf,plan,weekly,sessionDate,
+   expectedSessions:requiredDailySessions(asOf),codeSha256:codeIdentity(),
+   originalSymbolsSha256:ORIGINAL_SYMBOLS_SHA256});
+  const observed=loadCaptures(run,plan);
+  need(observed.length===4328&&summarizeDailyCaptures(plan,observed).summary.status==='COMPLETE_OBSERVED_STRUCTURE_ONLY','FULL_FRIDAY_CAPTURE_INCOMPLETE');
+  const mr=read(maskPath),cr=read(chartPath);
+  receiptName(maskPath,'no11-observed-pass-watch',mr.bytes);
+  receiptName(chartPath,'no11-chart50-private',cr.bytes);
+  const mask=mr.value,chart=cr.value;
+  const sourceNames=fs.readdirSync(path.join(run,'sources')).filter(n=>n.endsWith('.json')).sort();
+  const count=receiptsMatch({plan,mask,expectedMask:makeObservedPassWatchMask(plan,observed),
+   chart,sessionDate,sourceNames,observedCount:observed.length,validateChart:validateNo11Chart50Plan});
+  return Object.freeze({status:'CURRENT_COMPLETED_G1_CHART50_VERIFIED_NOT_SECURITY_REVIEW',
+   sessionDate,previousSession:asOf,selectedCount:count,passCount:mask.observedPassCount,
+   weeklyPopulation:plan.symbols.length,weeklyScope:'FRIDAY_FULL_RSS_OBSERVED_NOT_PRICE_CERTIFIED',
+   precomputedChartReceipt:chartPath,precomputedG1Mask:maskPath,dailyRun:run,weeklySourceRun:seed,
+   externalReviewCertified:false,fullShadowPreflightPassed:false,readOnly:true,
+   productionReady:false,orderTransmission:false});
+ }
+
  // Friday Yahoo seed can select the same Friday's 429 source symbols, but
  // every returned daily candle in this run MUST still come from the RSS
  // source files below; no Yahoo OHLCV is promoted to real-time execution.

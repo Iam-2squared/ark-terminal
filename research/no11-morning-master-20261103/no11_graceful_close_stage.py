@@ -33,6 +33,13 @@ UI_CLOSE = r"""$form.Add_FormClosing({
     $f=[IO.File]::Open($stopPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try{$data=[Text.Encoding]::ASCII.GetBytes('STOP'+[char]10);$f.Write($data,0,$data.Length);$f.Flush($true)}finally{$f.Dispose()}
    }catch [IO.IOException]{if(-not (Test-Path -LiteralPath $stopPath -PathType Leaf)){throw}}
+  }else{
+   # Preserve the already accepted idle OneClick confirmation. No latch is written.
+   $answer=[System.Windows.Forms.MessageBox]::Show(
+    'Close ARK OneClick?','ARK - CLOSE',
+    [System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Question,
+    [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+   if($answer -ne [System.Windows.Forms.DialogResult]::Yes){$eventArgs.Cancel=$true;return}
   }
  }catch{
   $eventArgs.Cancel=$true

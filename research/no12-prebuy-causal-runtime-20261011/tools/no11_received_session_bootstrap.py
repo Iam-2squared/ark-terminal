@@ -159,9 +159,12 @@ def validate_config(obj, *, allow_explicit_live=False):
         c['weeklySourceRun'] = str(private(c['weeklySourceRun'], True))
         run = Path(c['dailyRun'])
         need(Path(c['precomputedChartReceipt']).parent == run and
-             Path(c['precomputedG1Mask']).parent == run and
-             Path(c['weeklySourceRun']) != run,
+             Path(c['precomputedG1Mask']).parent == run,
              'WEEKLY_SCOPE_RECEIPTS_AND_DAILY_RUN_MUST_MATCH')
+        if Path(c['weeklySourceRun']) == run:
+            # Same-directory requires the original full Friday RSS proof,
+            # not merely equal dates. The native verifier remains fail-closed.
+            export_scope(c)
     if 'orderIdWorkbookPath' in c:
         need(Path(c['orderIdWorkbookPath']).suffix.lower() == '.xlsx', 'ORDER_ID_WORKBOOK_TYPE')
     if 'h235ModelRoot' in c:

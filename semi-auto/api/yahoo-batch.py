@@ -33,6 +33,58 @@ def collect_quotes(yf,seed,symbols):
         if i+1<len(symbols): time.sleep(1)
     return out
 
+def metrics_for(ticker, asof, session, morning):
+    def num(x, positive=False):
+        try:
+            v=float(x)
+            return v if math.isfinite(v) and (v>0 if positive else v>=0) else None
+        except (ValueError,TypeError): return None
+    frame=ticker.history(start=(asof-timedelta(days=175)).isoformat(),end=(asof+timedelta(days=1)).isoformat(),interval="1d",auto_adjust=False,back_adjust=False,repair=False,actions=True,rounding=False,raise_errors=True,timeout=20)
+    bars=[(idx.date(),row) for idx,row in frame.iterrows() if idx.date()<=asof]
+    bars.sort(key=lambda x:x[0])
+    m={}
+    if bars and bars[-1][0]==asof:
+        row=bars[-1][1]
+        for field,key in [("Close","previousClose"),("High","previousHigh"),("Low","previousLow")]:
+            v=num(row.get(field),True)
+            if v is not None: m[key]=v
+        close=m.get("previousClose")
+        if close:
+            for n,key in [(5,"shortReturnPct"),(25,"mediumReturnPct"),(75,"longReturnPct")]:
+                if len(bars)>n:
+                    prev=num(bars[-1-n][1].get("Close"),True)
+                    if prev: m[key]=100*(close/prev-1)
+        if len(bars)>=21:
+            vols=[num(r.get("Volume")) for _,r in bars[-21:-1]]
+            last=num(row.get("Volume"))
+            if last is not None and all(v is not None for v in vols) and sum(vols)>0: m["volumeRatio"]=last/(sum(vols)/20)
+    if not morning:
+        info=ticker.get_info()
+        q=quote_from_info("unused",info,datetime.now(collector.JST))
+        if q.get("marketTime") and q["marketTime"][:10]==session.isoformat():
+            m["currentPrice"]=q["price"]
+            m["intradayReturnPct"]=q["changePct"]
+            op=num(info.get("regularMarketOpen"),True)
+            if op is not None: m["openPrice"]=op
+            # If price basis disagrees, do not compare an open to prior high/low.
+            if m.get("previousClose") is not None and abs(m["previousClose"]/q["previousClose"]-1)>0.0001:
+                for k in ("previousHigh","previousLow","previousClose"): m.pop(k,None)
+    return m or None
+
+def collect_metrics(yf,seed,req):
+    asof,session=date.fromisoformat(req["asOf"]),date.fromisoformat(req["session"])
+    syms=collector.validate_seed(seed,asof,session)
+    now=datetime.now(collector.JST)
+    if session!=now.date() or now.hour<8 or now.hour>=16: raise ValueError("AI_SESSION")
+    symbols=req["symbols"]
+    if not isinstance(symbols,list) or not 1<=len(symbols)<=4 or len(set(symbols))!=len(symbols) or not all(s in syms for s in symbols): raise ValueError("AI_SCOPE")
+    morning=req.get("slot")=="08:50"
+    out=[]
+    for i,s in enumerate(symbols):
+        out.append({"symbol":s,"metrics":metrics_for(yf.Ticker(s),asof,session,morning)})
+        if i+1<len(symbols): time.sleep(1)
+    return out
+
 class handler(BaseHTTPRequestHandler):
     def send(self,status,body):
         data=json.dumps(body,ensure_ascii=False,allow_nan=False).encode()
@@ -47,6 +99,10 @@ class handler(BaseHTTPRequestHandler):
             if not 0<length<=4096: raise ValueError("INPUT_SIZE")
             req=json.loads(self.rfile.read(length))
             seed=json.loads((ROOT/"week-seed.json").read_text("utf-8"))
+            if req.get("action")=="ai-metrics":
+                import yfinance as yf
+                if yf.__version__!=collector.VERSION: raise ValueError("YFINANCE_VERSION_MISMATCH")
+                return self.send(200,{"rows":collect_metrics(yf,seed,req),"realTimeCertified":False})
             if req.get("action")=="quotes":
                 import yfinance as yf
                 if yf.__version__!=collector.VERSION: raise ValueError("YFINANCE_VERSION_MISMATCH")

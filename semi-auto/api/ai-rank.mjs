@@ -1,30 +1,39 @@
-import {evaluate,POLICY} from '../ai-score.mjs';
+import {evaluate,prepare,POLICY,SLOTS,activeSlot,carryMorning} from '../ai-score.mjs';
 import {readSelection} from '../selection-storage.mjs';
 import * as blob from '@vercel/blob';
-const pathFor=session=>{if(typeof session!=='string'||!/^20\d{2}-\d{2}-\d{2}$/.test(session)||!Number.isFinite(Date.parse(session))||new Date(session).toISOString().slice(0,10)!==session)throw Error('BAD_SESSION');return 'no11/ai-v2/'+session+'.json'};
+import * as calendar from '../original/runtime/jpx_cash_calendar_2026_2027.mjs';
+const day=s=>typeof s==='string'&&/^20\d{2}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+const jst=()=>new Date(Date.now()+9*3600000).toISOString().replace('Z','+09:00');
+const pathFor=(session,slot)=>{if(!day(session)||!SLOTS.includes(slot))throw Error('BAD_SLOT');return 'no11/ai-v3/'+session+'/'+slot.replace(':','')+'.json'};
+async function read(path){const found=await blob.get(path,{access:'private',useCache:false});if(!found||found.statusCode===404)return null;if(found.statusCode!==200||!found.stream)throw Error('AI_READ_FAILED');return JSON.parse(await new Response(found.stream).text())}
+const put=(path,x,overwrite=false)=>blob.put(path,JSON.stringify(x),{access:'private',addRandomSuffix:false,allowOverwrite:overwrite,contentType:'application/json',cacheControlMaxAge:60});
+const match=(x,s)=>x?.policy===POLICY&&x.selectionHash===s.chartPlanSha256&&x.sessionDate===s.session;
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private, no-store');
  if(process.env.VERCEL_ENV!=='preview')return res.status(403).json({error:'PREVIEW_ONLY'});
  try{
+ const now=jst(),today=now.slice(0,10),slot=calendar.isJpxCashTradingDay(today)?activeSlot(now):null;
+ const enabled=process.env.ARK_AI_RANK_ENABLED==='true'&&!!process.env.OPENAI_API_KEY;
  if(req.method==='GET'){
-   const session=req.query?.session,selection=await readSelection(session,blob);
-   if(!selection)return res.status(200).json({saved:null});
-   const found=await blob.get(pathFor(session),{access:'private',useCache:false});
-   if(!found||found.statusCode===404)return res.status(200).json({saved:null});
-   if(found.statusCode!==200||!found.stream)throw Error('AI_READ_FAILED');
-   const x=JSON.parse(await new Response(found.stream).text());
-   return res.status(200).json({saved:x.policy===POLICY&&x.selectionHash===selection.chartPlanSha256&&x.sessionDate===session?x:null});
+  const session=req.query?.session;if(!day(session))throw Error('BAD_SESSION');const selection=await readSelection(session,blob);
+  if(!selection)return res.status(200).json({saved:null,slot:null,enabled,ready:false,serverTime:now});
+  const all=await Promise.all(SLOTS.map(s=>read(pathFor(session,s))));const history=all.filter(x=>match(x,selection));return res.status(200).json({saved:history.at(-1)??null,history:history.map(x=>({slot:x.slot,savedAt:x.savedAt,usage:x.usage})),slot:session===today?slot:null,enabled,ready:session===today,serverTime:now,asOf:selection.asOf,completed:history.map(x=>x.slot)});
  }
  if(req.method!=='POST')return res.status(405).json({error:'METHOD'});
- if(process.env.ARK_AI_RANK_ENABLED!=='true')return res.status(503).json({error:'AI_RANK_NOT_ENABLED'});
- if(!process.env.OPENAI_API_KEY)return res.status(503).json({error:'AI_CONFIG_REQUIRED'});
+ if(!enabled)return res.status(503).json({error:'AI_RANK_NOT_ENABLED'});
  const input=typeof req.body==='string'?JSON.parse(req.body):req.body;
- if(!input||JSON.stringify(input).length>200000||!Array.isArray(input.rows))throw Error('INPUT_INVALID');
- const session=input.marketAsOf?.slice(0,10),selection=await readSelection(session,blob);
- if(!selection||input.rows.length!==selection.selected.length||new Set(input.rows.map(r=>r.symbol)).size!==selection.selected.length||!input.rows.every(r=>selection.selected.includes(r.symbol)))return res.status(400).json({error:'DAILY_SCOPE_MISMATCH'});
- const result=await evaluate(input,{key:process.env.OPENAI_API_KEY,model:'gpt-6-luna'});
- const saved={...result,selectionHash:selection.chartPlanSha256,savedAt:new Date().toISOString()};
- await blob.put(pathFor(session),JSON.stringify(saved),{access:'private',addRandomSuffix:false,allowOverwrite:true,contentType:'application/json',cacheControlMaxAge:60});
- return res.status(200).json(saved);
+ if(!input||JSON.stringify(input).length>200000||!Array.isArray(input.rows)||!slot||input.slot!==slot||input.marketAsOf?.slice(0,10)!==today||activeSlot(input.marketAsOf)!==slot)throw Error('INPUT_OR_SLOT_INVALID');
+ const selection=await readSelection(today,blob);if(!selection||input.selectionHash!==selection.chartPlanSha256||input.rows.length!==selection.selected.length||new Set(input.rows.map(r=>r.symbol)).size!==selection.selected.length||!input.rows.every(r=>selection.selected.includes(r.symbol)))throw Error('DAILY_SCOPE_MISMATCH');
+ const path=pathFor(today,slot),old=await read(path);if(match(old,selection))return res.status(200).json(old);if(old)throw Error('SLOT_ALREADY_USED');
+ const numericOnly=slot!=='08:50';
+ const safe=numericOnly?{...input,rows:input.rows.map(r=>({...r,board:null,disclosure:null}))}:input;
+ prepare(safe);
+ const morning=numericOnly?await read(pathFor(today,'08:50')):null;
+ // A non-overwritable claim limits paid execution to one attempt per trading-day slot.
+ try{await put(path+'.claim',{selectionHash:selection.chartPlanSha256,at:now})}catch{throw Error('SLOT_LOCKED_OR_STORAGE_ERROR')}
+ let result=await evaluate(safe,{key:process.env.OPENAI_API_KEY,model:'gpt-6-luna',numericOnly});
+ if(numericOnly)result=carryMorning(result,match(morning,selection)?morning:null);
+ const saved={...result,slot,selectionHash:selection.chartPlanSha256,savedAt:new Date().toISOString()};
+ await put(path,saved);console.info('ARK_AI_SLOT_SAVED '+JSON.stringify({session:today,slot,usage:saved.usage,rows:saved.rows.length,apiCalls:saved.apiCalls}));return res.status(200).json(saved);
  }catch(e){return res.status(400).json({error:/^[A-Z0-9_]{1,80}$/.test(e.message)?e.message:'AI_EVALUATION_FAILED'});}
 }

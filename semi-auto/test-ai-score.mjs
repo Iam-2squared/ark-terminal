@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';import {prepare,finalize,evaluate,openingGap} from './ai-score.mjs';
+import assert from 'node:assert/strict';import {prepare,finalize,evaluate,openingGap,activeSlot,carryMorning} from './ai-score.mjs';
 const t='2026-11-30T10:00:00+09:00',now=Date.parse(t)+60000;
 const r={symbol:'1234.T',marketAsOf:t,metrics:{shortReturnPct:1,mediumReturnPct:2,longReturnPct:3,openPrice:105,previousHigh:104,previousLow:90},disclosure:{status:'CHECKED_NONE',asOf:t,source:'fixture',summary:''},board:null};
 const b={...r,symbol:'5678.T',metrics:{shortReturnPct:-1},board:{status:'VERIFIED_SUMMARY',asOf:t,source:'fixture',summary:'',buyPct:81,sellPct:3},disclosure:{status:'VERIFIED_SUMMARY',asOf:t,publishedAt:t,source:'fixture',summary:'fixture'}};
@@ -9,3 +9,7 @@ const out=finalize(p,rows);assert.equal(out[0].score,80);assert.equal(out[0].irS
 assert.equal(openingGap({openPrice:90,previousHigh:100,previousLow:95}),'DOWN');assert.equal(openingGap({openPrice:101,previousClose:100}),null);
 assert.throws(()=>finalize(p,[{...rows[0],numeric:61},rows[1]]),/POINTS/);assert.throws(()=>prepare({...input,rows:[r,r]},now),/SYMBOL/);assert.throws(()=>prepare(input,Date.parse(t)-1),/MARKET_TIME/);
 let calls=0;const result=await evaluate(input,{key:'fixture',now,fetcher:async(url,options)=>{calls++;const body=JSON.parse(options.body);assert.equal(body.model,'gpt-6-luna');assert.equal(body.reasoning.effort,'none');assert.equal(body.text.format.strict,true);assert.equal(JSON.parse(body.input).rows.length,2);return {ok:true,json:async()=>({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({rows})}]}]})}}});assert.equal(calls,1);assert.equal(result.rows[1].score,133);console.log('AI V2 contract mock tests PASS; zero paid requests');
+
+assert.equal(activeSlot('2026-11-30T08:49:00+09:00'),null);assert.equal(activeSlot('2026-11-30T09:05:00+09:00'),'09:05');assert.equal(activeSlot('2026-11-30T15:30:00+09:00'),null);
+const held=carryMorning({rows:[{symbol:b.symbol,components:{numeric:50,board:null,disclosure:null},gap:'DOWN'}]},{rows:[out[1]]});assert.equal(held.rows[0].score,128);assert.equal(held.rows[0].components.board,38);assert.equal(held.rows[0].gap,'DOWN');
+await evaluate(input,{key:'fixture',numericOnly:true,now,fetcher:async(url,opts)=>{const body=JSON.parse(opts.body);assert.ok(JSON.parse(body.input).rows.every(r=>!('board' in r)&&!('disclosure' in r)));return {ok:true,json:async()=>({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({rows:[{symbol:r.symbol,numeric:48,board:null,disclosure:null},{symbol:b.symbol,numeric:55,board:null,disclosure:null}]})}]}]})}}});

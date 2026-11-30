@@ -23,3 +23,5 @@ jobs:
           sparse-checkout: research/no12-prebuy-causal-runtime-20261011
       - run: node semi-auto/test-select-daily.mjs original
       - run: python -m py_compile semi-auto/collect-yahoo.py
+      - run: node semi-auto/test-ai-score.mjs
+      - run: node --check semi-auto/api/ai-rank.mjs

@@ -24,7 +24,7 @@ def quote_from_info(symbol, info, now):
         return {"symbol":symbol,"status":"UNAVAILABLE"}
 
 def collect_quotes(yf,seed,symbols):
-    if not isinstance(symbols,list) or not 1<=len(symbols)<=BATCH_LIMIT or not all(isinstance(s,str) and re.fullmatch(r"[0-9A-Z]{4}\\.T",s) and s in seed["weekly"] for s in symbols) or len(set(symbols))!=len(symbols):
+    if not isinstance(symbols,list) or not 1<=len(symbols)<=BATCH_LIMIT or not all(isinstance(s,str) and re.fullmatch(r"[0-9A-Z]{4}\.T",s) and s in seed["weekly"] for s in symbols) or len(set(symbols))!=len(symbols):
         raise ValueError("QUOTE_SCOPE")
     out=[]
     for i,s in enumerate(symbols):

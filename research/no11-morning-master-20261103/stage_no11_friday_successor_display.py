@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 import audit_no11_friday_successor as audit
 
-DISPLAY = 'no11_oneclick_display_v2.py'
-CONTRACT = 'oneclick-display-v2.contract.json'
+DISPLAY = 'no11_oneclick_display_anytime.py'
+CONTRACT = 'oneclick-display-anytime.contract.json'
 RECEIPT = 'friday-source-successor-v1-install.json'
 OLD = """            if Path(entry['path']) != expected or sha(expected.read_bytes()) != entry['afterSha256']:
                 raise ValueError('REPAIR_CHANGED')"""
@@ -64,8 +64,15 @@ def stage(store, candidate, output):
     # Exact observed installed source; do not silently transform unknown variants.
     audit.need(audit.blob(old) == '9341e6a09072115c712cf232d33fe21e95982794', 'DISPLAY_SOURCE_PIN')
     contract, raw = audit.read(home / CONTRACT)
-    audit.need(contract.get('schemaId') == 'ARK_NO11_ONECLICK_DISPLAY_INSTALL_V2' and contract.get('orderTransmission') is False and contract.get('displaySha256') == audit.sha(old), 'DISPLAY_CONTRACT')
+    audit.need(contract.get('schemaId') == 'ARK_NO11_ONECLICK_DISPLAY_ANYTIME_INSTALL_V1' and contract.get('orderTransmission') is False and contract.get('displaySha256') == audit.sha(old), 'DISPLAY_CONTRACT')
     audit.need(contract.get('legacyStatusSha256') == audit.sha(audit.safe(home / 'oneclick_status.py').read_bytes()), 'DISPLAY_LEGACY_PIN')
+    anytime, anytime_raw = audit.read(store / 'oneclick-anytime-standby-v1-install.json')
+    checksum = anytime.pop('checkpointSha256', None)
+    audit.need(checksum == audit.sha(audit.encode(anytime)) and
+               anytime.get('kind') == 'ARK_NO11_ANYTIME_SAME_DAY_STANDBY_INSTALL_V1' and
+               anytime.get('phase') == 'COMPLETE' and anytime.get('orderTransmission') is False and
+               anytime['fileSha256'][DISPLAY] == audit.sha(old) and
+               anytime['fileSha256'][CONTRACT] == audit.sha(raw), 'ANYTIME_PREDECESSOR')
     after = transform(old)
     new_contract = dict(contract, displaySha256=audit.sha(after))
     receipt = {'schemaId': 'ARK_NO11_FRIDAY_SOURCE_SUCCESSOR_V1', 'phase': 'PREPARED',

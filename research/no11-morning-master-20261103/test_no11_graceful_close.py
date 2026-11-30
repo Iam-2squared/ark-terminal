@@ -23,6 +23,13 @@ class CloseTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     stage.transform(path, patched)
 
+    def test_idle_white_close_keeps_confirmation_without_latch(self):
+        idle = stage.UI_CLOSE.split('Preserve the already accepted idle OneClick confirmation.', 1)[1]
+        self.assertIn('Close ARK OneClick?', idle)
+        self.assertIn('MessageBoxDefaultButton]::Button2', idle)
+        self.assertIn('$eventArgs.Cancel=$true', idle)
+        self.assertNotIn('CreateNew', idle)
+
     def test_same_day_latch_exclusive(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)

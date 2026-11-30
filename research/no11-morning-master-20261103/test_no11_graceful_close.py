@@ -39,6 +39,13 @@ class CloseTests(unittest.TestCase):
         self.assertIn('CLOSE_PROCESS_UNREADABLE', close)
         self.assertIn('$pending -or $running.Count -gt 0', close)
 
+    def test_supervisor_uses_base_python_without_relaxing_owner_identity(self):
+        wrapper = stage.OPERATOR_WRAPPER
+        self.assertIn('sys._base_executable', wrapper)
+        self.assertIn('Start-Process -FilePath $supervisorPython', wrapper)
+        self.assertIn("'--python',(Quote $python)", wrapper)
+        self.assertIn("'--owner',[string]$PID", wrapper)
+
     def test_same_day_latch_exclusive(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)

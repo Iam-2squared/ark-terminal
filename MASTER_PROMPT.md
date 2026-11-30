@@ -27,3 +27,8 @@ A change is complete only when requirements are met, existing behavior is preser
 
 ## Release flow
 Candidate -> Walk Forward -> Comparison -> Human Approval -> Production
+
+## No.1.1 production maintenance
+- A blanket freeze on development or preparation of maintenance updates for an already deployed No.1.1 installation is not required. Operator-directed fixes may be developed, reviewed, and committed individually on dedicated branches.
+- Validate each change against the installed version and exact source hashes, run regression and Windows no-order acceptance checks, and retain a rollback copy before any local installation. Apply only after explicit operator approval while trading is stopped.
+- This maintenance permission does not authorize live orders, automatic model promotion, or weakening runtime broker, order, account, loss, kill-switch, duplicate-order, source-integrity or approval checks. Research-only safety flags and frozen historical evidence remain unchanged.

@@ -72,7 +72,13 @@ if(-not $PreflightOnly -and $env:ARK_NO11_DETACHED_OPERATOR -cne '1'){
   '--config',(Quote (Private $ConfigFile)),'--account',(Quote (Private $AccountWorkbookPath)),
   '--order-ids',(Quote (Private $OrderIdWorkbookPath)),'--python',(Quote $python),'--operator-approved')
  if($ResumeRun){$svArgs+=@('--resume',(Quote (Private $ResumeRun $true)))}
- $sv=Start-Process -FilePath $python -ArgumentList ($svArgs -join ' ') -PassThru -WindowStyle Hidden
+ # Windows venv redirectors insert an extra parent. Use the base interpreter
+ # for the stdlib-only supervisor, retaining the original venv for the operator.
+ $baseInfo=@(& $python -I -B -c 'import sys; print(sys._base_executable)')
+ Need ($LASTEXITCODE -eq 0 -and $baseInfo.Count -eq 1) 'CLOSE_BASE_PYTHON_UNVERIFIED'
+ $supervisorPython=Private ([string]$baseInfo[0])
+ Need ((Get-Item -LiteralPath $supervisorPython).Name -ieq 'python.exe') 'CLOSE_BASE_PYTHON_UNVERIFIED'
+ $sv=Start-Process -FilePath $supervisorPython -ArgumentList ($svArgs -join ' ') -PassThru -WindowStyle Hidden
  $sv.WaitForExit()
  exit $sv.ExitCode
 }

@@ -7,7 +7,7 @@ import importlib.util
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location("collector",ROOT/"collect-yahoo.py")
 collector=importlib.util.module_from_spec(spec);spec.loader.exec_module(collector)
-BATCH_LIMIT=25
+BATCH_LIMIT=8
 class handler(BaseHTTPRequestHandler):
     def send(self,status,body):
         data=json.dumps(body,ensure_ascii=False,allow_nan=False).encode()

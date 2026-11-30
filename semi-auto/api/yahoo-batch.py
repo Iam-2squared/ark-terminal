@@ -29,7 +29,13 @@ def previous_close_quote(ticker,symbol,asof,comparison):
     try:
         price=float(rows[asof]["Close"]); prev=float(rows[comparison]["Close"])
         if not all(math.isfinite(v) and v>0 for v in (price,prev)): raise ValueError("CLOSE_INVALID")
-        return {"symbol":symbol,"price":price,"previousClose":prev,"changePct":100*(price/prev-1),"marketTime":asof.isoformat()+"T15:30:00+09:00","currency":"JPY","kind":"PREVIOUS_CLOSE","comparisonDate":comparison.isoformat()}
+        q={"symbol":symbol,"price":price,"previousClose":prev,"changePct":100*(price/prev-1),"marketTime":asof.isoformat()+"T15:30:00+09:00","currency":"JPY","kind":"PREVIOUS_CLOSE","comparisonDate":comparison.isoformat()}
+        try:
+            high,low=map(float,(rows[asof]["High"],rows[asof]["Low"]))
+            if all(math.isfinite(v) and v>0 for v in (high,low)) and low<=price<=high:
+                q["priorRange"]={"date":asof.isoformat(),"close":price,"high":high,"low":low}
+        except (KeyError,TypeError,ValueError): pass
+        return q
     except (ValueError,KeyError,TypeError):
         return {"symbol":symbol,"status":"UNAVAILABLE"}
 
@@ -40,23 +46,36 @@ def opening_gap(op, high, low):
         return "UP" if op>high else "DOWN" if op<low else "NONE"
     except (TypeError,ValueError): return None
 
-def attach_gap(ticker, q, info, asof):
+def apply_range(q, op, asof, prior):
+    if not isinstance(prior,dict) or prior.get("date")!=asof.isoformat(): return False
+    try:
+        close,high,low=map(float,(prior["close"],prior["high"],prior["low"]))
+        if not all(math.isfinite(v) and v>0 for v in (close,high,low)) or abs(close/q["previousClose"]-1)>0.0001 or not low<=close<=high: return False
+        gap=opening_gap(op,high,low)
+        if gap is None: return False
+        q.update({"gap":gap,"openPrice":op,"previousHigh":high,"previousLow":low,"rangeDate":asof.isoformat()})
+        return True
+    except (KeyError,TypeError,ValueError,ZeroDivisionError): return False
+
+def attach_gap(ticker, q, info, asof, prior=None):
     q["gap"]=None
     if not q.get("marketTime"): return q
     try:
         op=float(info["regularMarketOpen"])
         if not math.isfinite(op) or op<=0: return q
     except (KeyError,TypeError,ValueError): return q
-    frame=ticker.history(start=asof.isoformat(),end=(asof+timedelta(days=1)).isoformat(),interval="1d",auto_adjust=False,back_adjust=False,repair=False,actions=True,rounding=False,raise_errors=True,timeout=20)
-    rows=[row for idx,row in frame.iterrows() if idx.date()==asof]
-    if len(rows)!=1: return q
+    q["openPrice"]=op
+    if apply_range(q,op,asof,prior): return q
     try:
-        row=rows[0]
-        close,high,low=map(float,(row["Close"],row["High"],row["Low"]))
-        if not all(math.isfinite(v) and v>0 for v in (close,high,low)) or abs(close/q["previousClose"]-1)>0.0001 or not low<=close<=high: return q
-        gap=opening_gap(op,high,low)
-        if gap is not None: q.update({"gap":gap,"openPrice":op,"previousHigh":high,"previousLow":low,"rangeDate":asof.isoformat()})
-    except (KeyError,TypeError,ValueError): pass
+        frame=ticker.history(start=asof.isoformat(),end=(asof+timedelta(days=1)).isoformat(),interval="1d",auto_adjust=False,back_adjust=False,repair=False,actions=True,rounding=False,raise_errors=True,timeout=20)
+        rows=[row for idx,row in frame.iterrows() if idx.date()==asof]
+        if len(rows)==1:
+            row=rows[0]
+            apply_range(q,op,asof,{"date":asof.isoformat(),"close":row["Close"],"high":row["High"],"low":row["Low"]})
+    except Exception:
+        # A failed range lookup must not discard an otherwise valid current quote.
+        q["gapStatus"]="RANGE_UNAVAILABLE"
+
     return q
 
 def collect_quotes(yf,seed,symbols,req):
@@ -79,7 +98,7 @@ def collect_quotes(yf,seed,symbols,req):
             q=quote_from_info(s,info,datetime.now(collector.JST))
             if q.get("marketTime","")[:10]==now.date().isoformat():
                 q["kind"]="CURRENT"
-                q=attach_gap(ticker,q,info,asof)
+                q=attach_gap(ticker,q,info,asof,(req.get("priorRanges") or {}).get(s))
             elif q.get("marketTime"): q={"symbol":s,"status":"UNAVAILABLE"}
             out.append(q)
         if i+1<len(symbols): time.sleep(1)
@@ -158,7 +177,9 @@ class handler(BaseHTTPRequestHandler):
             if req.get("action")=="quotes":
                 import yfinance as yf
                 if yf.__version__!=collector.VERSION: raise ValueError("YFINANCE_VERSION_MISMATCH")
-                return self.send(200,{"quotes":collect_quotes(yf,seed,req["symbols"],req),"source":"YFINANCE_UNOFFICIAL_QUOTE","realTimeCertified":False})
+                quotes=collect_quotes(yf,seed,req["symbols"],req)
+                print("ARK_QUOTE_GAP_COUNTS "+json.dumps({"quotes":sum("price" in q for q in quotes),"up":sum(q.get("gap")=="UP" for q in quotes),"down":sum(q.get("gap")=="DOWN" for q in quotes),"none":sum(q.get("gap")=="NONE" for q in quotes),"unknown":sum(q.get("kind")=="CURRENT" and q.get("gap") is None for q in quotes)}))
+                return self.send(200,{"quotes":quotes,"source":"YFINANCE_UNOFFICIAL_QUOTE","realTimeCertified":False})
             asof,session=date.fromisoformat(req["asOf"]),date.fromisoformat(req["session"])
             syms=collector.validate_seed(seed,asof,session)
             offset=req["offset"]

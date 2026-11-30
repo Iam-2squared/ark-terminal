@@ -4,3 +4,5 @@ assert.deepEqual([-1.01,-1,-.01,0,.01,.99,1,null,NaN].map(quoteBand),['q-down-st
 assert.equal(quoteLabel({...q,kind:'PREVIOUS_CLOSE'}),'11/30 引け');assert.equal(quoteLabel(null),'未取得');
 
 assert.equal(quoteGap({...q,kind:'CURRENT',marketTime:'2026-12-01T09:05:00+09:00',rangeDate:'2026-11-30',openPrice:105,previousHigh:104,previousLow:90,gap:'UP'},'2026-12-01'),'UP');assert.equal(quoteGap({...q,kind:'CURRENT',gap:'UP'},'2026-12-01'),null);assert.equal(parseBoardRatings('強く買いたい 71%、買いたい 10%、様子見 16%、売りたい 1%、強く売りたい 2%').buyPct,81);assert.equal(parseBoardRatings('強く買いたい 100%'),null);
+
+assert.equal(quoteGap({...q,kind:"CURRENT",marketTime:"2026-12-01T09:05:00+09:00",rangeDate:"2026-11-27",openPrice:105,previousHigh:104,previousLow:90,gap:"UP"},"2026-12-01","2026-11-30"),null);

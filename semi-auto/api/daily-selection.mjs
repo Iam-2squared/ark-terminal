@@ -24,6 +24,10 @@ export default async function handler(req,res){
  try{
  const seed=JSON.parse(fs.readFileSync(path.join(process.cwd(),'week-seed.json'),'utf8'));
  if(req.method==='GET'&&typeof req.query?.session==='string')return res.status(200).json({saved:await readSelection(req.query.session,blob)});
+ if(req.method==='GET'&&req.query?.quoteClock==='1'){
+  const today=o.jstNow().slice(0,10),asOf=o.previousJpxCashTradingDays(today,1)[0];
+  return res.status(200).json({asOf,comparisonDate:o.previousJpxCashTradingDays(asOf,1)[0],today});
+ }
  const t=target(seed,o.jstNow());
  if(req.method==='GET')return res.status(200).json({...t,comparisonDate:o.previousJpxCashTradingDays(t.asOf,1)[0],weeklyCount:seed.weekly.length,yahooEnabled:process.env.ARK_YAHOO_ACCESS_CONFIRMED==='true',storageReady:!!process.env.BLOB_READ_WRITE_TOKEN});
  if(req.method!=='POST')return res.status(405).json({error:'METHOD'});

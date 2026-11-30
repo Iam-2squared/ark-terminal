@@ -7,6 +7,7 @@ import importlib.util
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location("collector",ROOT/"collect-yahoo.py")
 collector=importlib.util.module_from_spec(spec);spec.loader.exec_module(collector)
+BATCH_LIMIT=25
 class handler(BaseHTTPRequestHandler):
     def send(self,status,body):
         data=json.dumps(body,ensure_ascii=False,allow_nan=False).encode()
@@ -29,7 +30,7 @@ class handler(BaseHTTPRequestHandler):
             if now<datetime(asof.year,asof.month,asof.day,19,tzinfo=collector.JST): raise ValueError("SOURCE_NOT_FINAL_WINDOW")
             import yfinance as yf
             if yf.__version__!=collector.VERSION: raise ValueError("YFINANCE_VERSION_MISMATCH")
-            subset={**seed,"weekly":syms[offset:]}
+            subset={**seed,"weekly":syms[offset:offset+BATCH_LIMIT]}
             result=collector.collect(yf,subset,asof,session,max_seconds=235)
             return self.send(200,{"observations":result["observations"],"nextOffset":offset+len(result["observations"])})
         except Exception:

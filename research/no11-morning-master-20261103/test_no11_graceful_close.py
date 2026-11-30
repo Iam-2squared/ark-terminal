@@ -23,6 +23,29 @@ class CloseTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     stage.transform(path, patched)
 
+    def test_idle_white_close_keeps_confirmation_without_latch(self):
+        idle = stage.UI_CLOSE.split('Preserve the already accepted idle OneClick confirmation.', 1)[1]
+        self.assertIn('Close ARK OneClick?', idle)
+        self.assertIn('MessageBoxDefaultButton]::Button2', idle)
+        self.assertIn('$eventArgs.Cancel=$true', idle)
+        self.assertNotIn('CreateNew', idle)
+
+    def test_white_close_does_not_use_historical_launch_marker_as_liveness(self):
+        close = stage.UI_CLOSE
+        self.assertNotIn("'.launch.json'", close)
+        self.assertIn("'.execution-claimed'", close)
+        self.assertIn("$closeClock -lt '09:02:00'", close)
+        self.assertIn('Get-CimInstance Win32_Process -ErrorAction Stop', close)
+        self.assertIn('CLOSE_PROCESS_UNREADABLE', close)
+        self.assertIn('$pending -or $running.Count -gt 0', close)
+
+    def test_supervisor_uses_base_python_without_relaxing_owner_identity(self):
+        wrapper = stage.OPERATOR_WRAPPER
+        self.assertIn('sys._base_executable', wrapper)
+        self.assertIn('Start-Process -FilePath $supervisorPython', wrapper)
+        self.assertIn("'--python',(Quote $python)", wrapper)
+        self.assertIn("'--owner',[string]$PID", wrapper)
+
     def test_same_day_latch_exclusive(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)
@@ -85,7 +108,7 @@ class CloseTests(unittest.TestCase):
             s.request_stop(day, store)
             self.assertEqual(display.inspect(store, day), "STOPPING / AWAITING CONFIRMATION")
             s.completion(day, "a"*32, 123, 0, store)
-            self.assertEqual(display.inspect(store, day), "STOPPED / RESUME CHECK REQUIRED")
+            self.assertEqual(display.inspect(store, day), "STOP UNVERIFIED")
             self.assertEqual(display.inspect(store, "2026-12-01"), "NONE")
 
     def test_failure_never_reports_stopped(self):
@@ -159,7 +182,7 @@ class CloseTests(unittest.TestCase):
                 self.assertTrue(s.stop_requested(day,root))
                 s.completion(day,"d"*32,456,0,root)
             self.assertEqual(original.read_bytes(),b"STOP\n")
-            self.assertEqual(display.inspect(root,day),"STOPPED / RESUME LIMIT REACHED")
+            self.assertEqual(display.inspect(root,day),"STOP UNVERIFIED")
 
     @unittest.skipUnless(os.name == "nt", "Windows process handles")
     def test_actual_windows_owner_handle_and_cooperative_detached_child(self):

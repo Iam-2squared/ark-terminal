@@ -1,4 +1,4 @@
-# Audit-first, source-pinned, after-hours deploy of same-day 06:00–08:59 standby.
+# Audit-first, source-pinned, idle-only deploy of same-day 06:00–08:59 standby.
 # Neither this bootstrap nor the installer can launch Trade or touch Excel.
 param(
  [switch]$Apply,
@@ -23,16 +23,16 @@ function Blob([byte[]]$raw){
  finally{$sha.Dispose()}
 }
 # Every downloaded module was reviewed at exactly this source commit.
-$commit='224ccdb79fc4ecc00d3890f8a04a9a72034e184c'
+$commit='ad7da5c846ae925105d724390beb148c277e97c0'
 $files=[ordered]@{
- 'install_no11_anytime_preopen.py'='6488d3aeafd1bc7d2a28d3e67a43c6f8c3623393'
+ 'install_no11_anytime_preopen.py'='d8c754be7fa37427dfe3f1ea51068191f568bc54'
  'no11_anytime_preopen.py'='7f0c17ba1530aa22a96baa31e55935d7da990361'
  'no11_nightly_resume.py'='6c3668c47991e1407464c7049cd662ff9985ad35'
  'no11_oneclick_display_transform.py'='4c8ce6fb796320c00e80f0385437162925cb3921'
  'no11_oneclick_display_v2.py'='f285ae780e9e2605003c23c3729b5099adbbf3d3'
- 'install_no11_oneclick_display_v2.py'='1b4923fb948a0e30fcfe8cb4a281f77a4e4fdef5'
- 'install_no11_oneclick_display_overlay_compat.py'='e234c9fee85703329d9cd41444e64660468bee16'
- 'stage_no11_anytime_cmd.py'='d267744df7be6da21c9c9634f368a0b9f056b027'
+ 'install_no11_oneclick_display_v2.py'='95c1252a65fffe1574af8b72df14d4556eb29308'
+ 'install_no11_oneclick_display_overlay_compat.py'='9ea588c327d9a81879f0cb040db4291796894e88'
+ 'stage_no11_anytime_cmd.py'='feb697d8d6b43f5d2d7ddaa0df83f47ba5793e7c'
 }
 if($OfflineSelfTest){
  Need (-not $Apply -and -not $Diagnose -and -not $ProbeGate -and -not $StageForCmd -and -not $IConfirmArkStoppedAndBrokerOrdersPositionsReviewed) 'SELFTEST_FLAGS'
@@ -53,9 +53,6 @@ Need (-not ($StageForCmd -and ($Apply -or $Diagnose -or $ProbeGate -or $IConfirm
 Need (-not $IConfirmArkStoppedAndBrokerOrdersPositionsReviewed -or $Apply) 'CONFIRMATION_ONLY_WITH_APPLY'
 if($Apply){
  Need $IConfirmArkStoppedAndBrokerOrdersPositionsReviewed 'MANUAL_STOP_AND_BROKER_REVIEW_REQUIRED'
- $now=[DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(9))
- Need (-not ($now.ToString('HH:mm:ss') -ge '08:00:00' -and
-             $now.ToString('HH:mm:ss') -le '15:40:00')) 'AFTER_HOURS_ONLY'
 }
 $store=Join-Path $env:LOCALAPPDATA 'ArkTerminal\No12\unified-launcher'
 $temp=Join-Path $env:TEMP ('ark-no11-anytime-pinned-'+[guid]::NewGuid().ToString('N'))

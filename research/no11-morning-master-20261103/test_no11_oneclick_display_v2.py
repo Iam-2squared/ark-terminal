@@ -357,17 +357,21 @@ class InstallTests(unittest.TestCase):
                     installer.quiet()
                 self.assertNotIn('PRIVATE', str(exc.exception))
 
-    def test_time_guard_is_not_date_specific(self):
-        for year in (2026, 2027, 2030):
-            for hour, minute, allowed in ((7, 59, True), (8, 0, False), (15, 40, False), (15, 41, True), (20, 0, True)):
-                at = datetime(year, 1, 4, hour, minute, tzinfo=display.JST)
-                with self.subTest(at=at), patch.object(installer, 'datetime') as clock:
-                    clock.now.return_value = at
-                    if allowed:
-                        installer.off_hours()
-                    else:
-                        with self.assertRaisesRegex(ValueError, 'AFTER_HOURS_ONLY'):
-                            installer.off_hours()
+    def test_maintenance_gate_is_clock_independent_but_requires_idle_windows(self):
+        for hour, minute in ((7, 59), (8, 0), (8, 30), (12, 0), (15, 40), (15, 41)):
+            at = datetime(2026, 11, 30, hour, minute, tzinfo=display.JST)
+            with self.subTest(at=at), patch.object(installer, 'datetime', create=True) as clock, patch.object(installer.os, 'name', 'nt'), patch.object(installer, 'quiet') as quiet:
+                clock.now.return_value = at
+                installer.gate()
+                quiet.assert_called_once_with()
+                clock.now.assert_not_called()
+                quiet.side_effect = ValueError('NO11_DISPLAY_INSTALL_ARK_WORKER_OR_UI_RUNNING')
+                with self.assertRaisesRegex(ValueError, 'ARK_WORKER_OR_UI_RUNNING'):
+                    installer.gate()
+        with patch.object(installer.os, 'name', 'posix'), patch.object(installer, 'quiet') as quiet:
+            with self.assertRaisesRegex(ValueError, 'WINDOWS_REQUIRED'):
+                installer.gate()
+            quiet.assert_not_called()
 
     @unittest.skipUnless(os.name == 'nt', 'Windows PowerShell parser')
     def test_real_powershell_parser_accepts_migrated_white_launcher(self):

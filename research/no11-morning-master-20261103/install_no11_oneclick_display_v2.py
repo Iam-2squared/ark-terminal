@@ -1,6 +1,6 @@
 """Install reusable OneClick display V2, not a Trade or recovery command.
 
-Default is audit. Explicit after-hours apply preserves local white layout and
+Default is audit. Explicit apply while ARK is idle preserves local white layout and
 all action handlers; installs verified read-only sidecars before the atomic
 launcher switch. A durable journal preserves exact originals and permits only
 verified interrupted-install continuation. Dates and accounts are never edited.
@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import ast
 import base64
-from datetime import datetime, time, timedelta, timezone
 import hashlib
 import json
 import os
@@ -131,11 +130,6 @@ def verify(store, record, *, frozen=True):
     return launcher, before, after, extras
 
 
-def off_hours():
-    now = datetime.now(timezone(timedelta(hours=9))).time()
-    need(not time(8, 0) <= now <= time(15, 40), 'AFTER_HOURS_ONLY')
-
-
 def quiet():
     # Invoke directly from an interactive PowerShell. Never waive unknown
     # ancestors or kill arbitrary Python/UI/Excel processes to pass this gate.
@@ -171,7 +165,6 @@ try{
 
 def gate():
     need(os.name == 'nt', 'WINDOWS_REQUIRED')
-    off_hours()
     quiet()
 
 

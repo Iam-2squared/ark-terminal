@@ -22,13 +22,13 @@ SCHEMA = "ARK_NO11_ANYTIME_PINNED_CMD_STAGE_V1"
 MODULE = "stage_no11_anytime_cmd.py"
 INSTALL = "install_no11_anytime_preopen.py"
 FILES = {
-    INSTALL: "6488d3aeafd1bc7d2a28d3e67a43c6f8c3623393",
+    INSTALL: "d8c754be7fa37427dfe3f1ea51068191f568bc54",
     "no11_anytime_preopen.py": "7f0c17ba1530aa22a96baa31e55935d7da990361",
     "no11_nightly_resume.py": "6c3668c47991e1407464c7049cd662ff9985ad35",
     "no11_oneclick_display_transform.py": "4c8ce6fb796320c00e80f0385437162925cb3921",
     "no11_oneclick_display_v2.py": "f285ae780e9e2605003c23c3729b5099adbbf3d3",
-    "install_no11_oneclick_display_v2.py": "1b4923fb948a0e30fcfe8cb4a281f77a4e4fdef5",
-    "install_no11_oneclick_display_overlay_compat.py": "e234c9fee85703329d9cd41444e64660468bee16",
+    "install_no11_oneclick_display_v2.py": "95c1252a65fffe1574af8b72df14d4556eb29308",
+    "install_no11_oneclick_display_overlay_compat.py": "9ea588c327d9a81879f0cb040db4291796894e88",
 }
 ALL_MODULES = frozenset(FILES) | {MODULE}
 MANIFEST = "verified-stage.json"
@@ -120,7 +120,7 @@ exit /b %ERRORLEVEL%
 :APPLY
 echo Confirm ALL: ARK, OneClick and nightly are STOPPED.
 echo Confirm broker orders, fills and holdings independently checked.
-echo Only use OUTSIDE 08:00-15:40 JST. Never remove claims or receipts.
+echo Maintenance is clock-independent. Never remove claims or receipts.
 choice /C YN /N /M "Confirm broker orders/fills/positions reviewed and ARK stopped? Y/N: "
 if errorlevel 2 exit /b 2
 if not errorlevel 1 exit /b 2

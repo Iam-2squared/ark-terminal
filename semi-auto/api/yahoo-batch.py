@@ -33,22 +33,53 @@ def previous_close_quote(ticker,symbol,asof,comparison):
     except (ValueError,KeyError,TypeError):
         return {"symbol":symbol,"status":"UNAVAILABLE"}
 
+def opening_gap(op, high, low):
+    try:
+        op,high,low=map(float,(op,high,low))
+        if not all(math.isfinite(v) and v>0 for v in (op,high,low)) or high<low: return None
+        return "UP" if op>high else "DOWN" if op<low else "NONE"
+    except (TypeError,ValueError): return None
+
+def attach_gap(ticker, q, info, asof):
+    q["gap"]=None
+    if not q.get("marketTime"): return q
+    try:
+        op=float(info["regularMarketOpen"])
+        if not math.isfinite(op) or op<=0: return q
+    except (KeyError,TypeError,ValueError): return q
+    frame=ticker.history(start=asof.isoformat(),end=(asof+timedelta(days=1)).isoformat(),interval="1d",auto_adjust=False,back_adjust=False,repair=False,actions=True,rounding=False,raise_errors=True,timeout=20)
+    rows=[row for idx,row in frame.iterrows() if idx.date()==asof]
+    if len(rows)!=1: return q
+    try:
+        row=rows[0]
+        close,high,low=map(float,(row["Close"],row["High"],row["Low"]))
+        if not all(math.isfinite(v) and v>0 for v in (close,high,low)) or abs(close/q["previousClose"]-1)>0.0001 or not low<=close<=high: return q
+        gap=opening_gap(op,high,low)
+        if gap is not None: q.update({"gap":gap,"openPrice":op,"previousHigh":high,"previousLow":low,"rangeDate":asof.isoformat()})
+    except (KeyError,TypeError,ValueError): pass
+    return q
+
 def collect_quotes(yf,seed,symbols,req):
     if not isinstance(symbols,list) or not 1<=len(symbols)<=BATCH_LIMIT or not all(isinstance(s,str) and re.fullmatch(r"[0-9A-Z]{4}\.T",s) and s in seed["weekly"] for s in symbols) or len(set(symbols))!=len(symbols):
         raise ValueError("QUOTE_SCOPE")
     now=datetime.now(collector.JST)
     preopen=now.hour<9
+    asof=date.fromisoformat(req["asOf"])
+    if not asof<now.date() or (now.date()-asof).days>14: raise ValueError("CLOSE_DATES")
     if preopen:
-        asof,comparison=date.fromisoformat(req["asOf"]),date.fromisoformat(req["comparisonDate"])
-        if not comparison<asof<now.date() or (now.date()-comparison).days>14: raise ValueError("CLOSE_DATES")
+        comparison=date.fromisoformat(req["comparisonDate"])
+        if not comparison<asof or (now.date()-comparison).days>14: raise ValueError("CLOSE_DATES")
     out=[]
     for i,s in enumerate(symbols):
         ticker=yf.Ticker(s)
         if preopen:
             out.append(previous_close_quote(ticker,s,asof,comparison))
         else:
-            q=quote_from_info(s,ticker.get_info(),datetime.now(collector.JST))
-            if q.get("marketTime","")[:10]==now.date().isoformat(): q["kind"]="CURRENT"
+            info=ticker.get_info()
+            q=quote_from_info(s,info,datetime.now(collector.JST))
+            if q.get("marketTime","")[:10]==now.date().isoformat():
+                q["kind"]="CURRENT"
+                q=attach_gap(ticker,q,info,asof)
             elif q.get("marketTime"): q={"symbol":s,"status":"UNAVAILABLE"}
             out.append(q)
         if i+1<len(symbols): time.sleep(1)

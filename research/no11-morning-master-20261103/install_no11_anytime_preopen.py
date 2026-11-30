@@ -1,4 +1,4 @@
-"""After-hours, crash-resumable OneClick same-day standby migration.
+"""Idle-only, crash-resumable OneClick same-day standby migration.
 
 Only installs a NEW read-only display module/contract, a source-verified standby
 worker and a narrowly modified existing white launcher. Historical V2/overlay
@@ -353,8 +353,8 @@ try {
 
 def gate():
     original.gate()
-    # Original gate checks Windows, 08:00–15:40 exclusion and active ARK/OneClick
-    # process command lines. A running broker/execution service must remain OFF.
+    # Original gate checks Windows and active ARK/OneClick process command lines.
+    # A running broker/execution service must remain OFF regardless of clock time.
 
 
 def create_once(path, data):

@@ -168,7 +168,7 @@ def install(store, *, apply=False):
     state, base, saved = audit(store)
     if not apply:
         return state
-    previous.gate()  # After-hours, no ARK/OneClick workers or unreadable processes.
+    previous.gate()  # No ARK/OneClick workers or unreadable processes, regardless of time.
     store = journal_io.safe(store, True)
     with journal_io.exclusive(store / "unified-refresh-install.lock"):
         previous.gate()

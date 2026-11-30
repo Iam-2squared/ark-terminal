@@ -23,7 +23,7 @@ function Blob([byte[]]$raw){
  finally{$sha.Dispose()}
 }
 # Every downloaded module was reviewed at exactly this source commit.
-$commit='93a81bcf7c93a016634496654d21e7705be80f98'
+$commit='ad7da5c846ae925105d724390beb148c277e97c0'
 $files=[ordered]@{
  'install_no11_anytime_preopen.py'='d8c754be7fa37427dfe3f1ea51068191f568bc54'
  'no11_anytime_preopen.py'='7f0c17ba1530aa22a96baa31e55935d7da990361'
@@ -32,7 +32,7 @@ $files=[ordered]@{
  'no11_oneclick_display_v2.py'='f285ae780e9e2605003c23c3729b5099adbbf3d3'
  'install_no11_oneclick_display_v2.py'='95c1252a65fffe1574af8b72df14d4556eb29308'
  'install_no11_oneclick_display_overlay_compat.py'='9ea588c327d9a81879f0cb040db4291796894e88'
- 'stage_no11_anytime_cmd.py'='d20d253aac2cd0511f521e82a4eb2ec9064826fe'
+ 'stage_no11_anytime_cmd.py'='feb697d8d6b43f5d2d7ddaa0df83f47ba5793e7c'
 }
 if($OfflineSelfTest){
  Need (-not $Apply -and -not $Diagnose -and -not $ProbeGate -and -not $StageForCmd -and -not $IConfirmArkStoppedAndBrokerOrdersPositionsReviewed) 'SELFTEST_FLAGS'

@@ -60,8 +60,7 @@ original launcher. Local theme/selection/customization outside those regions
 is preserved, not replaced with repository defaults.
 
 `install_no11_oneclick_display_v2.py --store <existing store>` audits only.
-`--apply` requires Windows, an idle application and a time outside
-08:00–15:40 JST. Run the verified Python installer directly from an interactive
+`--apply` requires Windows and an idle application, regardless of JST clock time. Run the verified Python installer directly from an interactive
 PowerShell, not through an extra named No11 PowerShell wrapper. The process
 check remains enabled and does not kill workers or waive unreadable processes.
 

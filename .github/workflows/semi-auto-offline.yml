@@ -27,3 +27,5 @@ jobs:
       - run: node --check semi-auto/api/ai-rank.mjs
       - run: python semi-auto/test-collect-yahoo.py
       - run: node semi-auto/test-selection-storage.mjs
+      - run: node semi-auto/test-selection-ui.mjs
+      - run: node --check semi-auto/api/daily-selection.mjs

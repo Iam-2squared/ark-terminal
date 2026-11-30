@@ -61,12 +61,15 @@ def normalize(frame, symbol, asof, started, finished):
             "status":"OBSERVED" if rows else "UNAVAILABLE","rows":rows,
             "productionReady":False,"orderTransmission":False}
 
-def collect(yf,seed,asof,session,clock=stamp,pause=time.sleep):
+def collect(yf,seed,asof,session,clock=stamp,pause=time.sleep,max_seconds=None,monotonic=time.monotonic):
     syms=validate_seed(seed,asof,session)
     start=(asof-timedelta(days=175)).isoformat()
     end=(asof+timedelta(days=1)).isoformat()
     observations=[]
+    began=monotonic()
     for i,s in enumerate(syms):
+        if observations and max_seconds is not None and monotonic()-began>=max_seconds:
+            break
         started=clock()
         # Sequential requests; failures (including throttling) stop the run.
         # No retries, proxy rotation, price repair or adjusted-close substitution.

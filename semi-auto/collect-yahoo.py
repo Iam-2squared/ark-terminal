@@ -1,52 +1,106 @@
-"""Read-only Yahoo daily source adapter; requires explicit data-use permission.
-No credentials, broker, trading, or publication. Original provider helper reused.
+"""Fresh Yahoo Finance daily adapter, independent of the historical PC collector.
+Outputs only the existing Yahoo observation contract; never edits G1/Chart50.
 """
-import argparse, importlib.util, json, re, subprocess, time
-from pathlib import Path
+import argparse
 from datetime import date, datetime, timedelta, timezone
-PIN="8d7f610d31815ac237724a99c5d504e02f9bc9a9"
-BASE="research/no12-prebuy-causal-runtime-20261011"
-def need(v, code):
-    if not v: raise ValueError(code)
-def load_original(root):
-    def git(*args):
-        return subprocess.check_output(["git","-C",str(root),*args],text=True).strip()
-    need(git("rev-parse","HEAD")==PIN,"ORIGINAL_COMMIT_MISMATCH")
-    need(not git("status","--porcelain","--untracked-files=all","--",BASE),"ORIGINAL_SOURCE_CHANGED")
-    spec=importlib.util.spec_from_file_location("original_yahoo",root/BASE/"tools/no11_yahoo_weekly_history.py")
-    mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod);return mod
+from decimal import Decimal, InvalidOperation
+import json
+from pathlib import Path
+import re
+import time
+
+JST = timezone(timedelta(hours=9))
+SOURCE = "YFINANCE_UNOFFICIAL_PERSONAL_RESEARCH_DAILY"
+VERSION = "1.8.0"
+
+def need(ok, code):
+    if not ok:
+        raise ValueError(code)
+
+def stamp():
+    return datetime.now(JST).isoformat(timespec="milliseconds")
+
+def normalize_close(value):
+    try:
+        d = Decimal(str(value))
+    except (ValueError, TypeError, InvalidOperation):
+        raise ValueError("INVALID_CLOSE") from None
+    need(d.is_finite() and d > 0, "INVALID_CLOSE")
+    s = format(d, "f")
+    need(len(s) <= 96 and re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", s), "INVALID_CLOSE")
+    return s
+
+def validate_seed(seed, asof, session):
+    syms = seed.get("weekly")
+    need(seed.get("schema") == "ARK_SEMI_AUTO_WEEK_SEED_V1" and seed.get("orderTransmission") is False and isinstance(syms,list) and 1<=len(syms)<=500 and all(isinstance(s,str) and re.fullmatch(r"[0-9A-Z]{4}\.T",s) for s in syms) and len(set(syms))==len(syms),"SEED_INVALID")
+    first,last,anchor = (date.fromisoformat(seed[k]) for k in ("weekStart","weekEnd","asOf"))
+    need(first.weekday()==0 and last-first==timedelta(days=4) and anchor<first and first<=session<=last and anchor<=asof<session,"SESSION_INVALID")
+    return syms
+
+def normalize(frame, symbol, asof, started, finished):
+    rows, seen = [], set()
+    if frame is not None:
+        for index, row in frame.iterrows():
+            day = index.date()
+            if day > asof:
+                continue
+            need(day not in seen, "DUPLICATE_SESSION")
+            seen.add(day)
+            # Missing close is an explicit missing session, never interpolated.
+            try:
+                close = normalize_close(row.get("Close"))
+            except ValueError:
+                continue
+            rows.append({"session":day.isoformat(),"close":close})
+    rows.sort(key=lambda r:r["session"])
+    return {"schemaId":"ARK_NO11_YAHOO_WEEKLY_HISTORY_OBSERVATION_V1",
+            "symbol":symbol,"asOfSession":asof.isoformat(),"sourceProvider":SOURCE,
+            "sourceInterval":"1d","autoAdjustRequested":False,"usesYahooCloseNotAdjClose":True,
+            "corporateActionPriceBasisCertified":False,"splitAdjustmentCertified":False,
+            "originalVendorDecimalCertified":False,"requestedAtJst":started,"receivedAtJst":finished,
+            "status":"OBSERVED" if rows else "UNAVAILABLE","rows":rows,
+            "productionReady":False,"orderTransmission":False}
+
+def collect(yf,seed,asof,session,clock=stamp,pause=time.sleep):
+    syms=validate_seed(seed,asof,session)
+    start=(asof-timedelta(days=175)).isoformat()
+    end=(asof+timedelta(days=1)).isoformat()
+    observations=[]
+    for i,s in enumerate(syms):
+        started=clock()
+        # Sequential requests; failures (including throttling) stop the run.
+        # No retries, proxy rotation, price repair or adjusted-close substitution.
+        frame=yf.Ticker(s).history(start=start,end=end,interval="1d",auto_adjust=False,
+              back_adjust=False,repair=False,actions=True,rounding=False,
+              raise_errors=True,timeout=20)
+        observations.append(normalize(frame,s,asof,started,clock()))
+        if i+1<len(syms): pause(1.0)
+    need(any(r["rows"] for r in observations),"ALL_EMPTY")
+    return {"seed":seed,"asOf":asof.isoformat(),"session":session.isoformat(),"observations":observations}
+
 def main():
     ap=argparse.ArgumentParser()
-    ap.add_argument("--original",type=Path,required=True);ap.add_argument("--seed",type=Path,required=True)
-    ap.add_argument("--asof",required=True);ap.add_argument("--session",required=True);ap.add_argument("--out",type=Path,required=True)
+    ap.add_argument("--seed",type=Path,required=True)
+    ap.add_argument("--asof",required=True)
+    ap.add_argument("--session",required=True)
+    ap.add_argument("--out",type=Path,required=True)
     ap.add_argument("--personal-research-terms-acknowledged",action="store_true")
     ap.add_argument("--yahoo-automated-access-permission-confirmed",action="store_true")
     a=ap.parse_args()
     need(a.personal_research_terms_acknowledged and a.yahoo_automated_access_permission_confirmed,"YAHOO_PERMISSION_REQUIRED")
-    root=a.original.resolve(); seed_path=a.seed.resolve();out=a.out.resolve(); own=Path(__file__).resolve().parents[1]
-    need(all(root not in p.parents and own not in p.parents for p in (seed_path,out)),"PRIVATE_PATH_REQUIRED")
+    repo=Path(__file__).resolve().parents[1]
+    seed_path,out=a.seed.resolve(),a.out.resolve()
+    need(all(repo not in p.parents and p!=repo for p in (seed_path,out)),"PRIVATE_PATH_REQUIRED")
     need(not out.exists(),"NEW_OUTPUT_REQUIRED")
     seed=json.loads(seed_path.read_text("utf-8"))
-    syms=seed.get("weekly")
-    need(seed.get("schema")=="ARK_SEMI_AUTO_WEEK_SEED_V1" and seed.get("orderTransmission") is False and isinstance(syms,list) and 1<=len(syms)<=500 and len(set(syms))==len(syms) and all(isinstance(s,str) and re.fullmatch(r"[0-9A-Z]{4}\.T",s) for s in syms),"SEED_INVALID")
-    asof=date.fromisoformat(a.asof); session=date.fromisoformat(a.session)
-    need(date.fromisoformat(seed["weekStart"])<=session<=date.fromisoformat(seed["weekEnd"]) and date.fromisoformat(seed["asOf"])<=asof<session,"SESSION_INVALID")
-    need(datetime.now(timezone(timedelta(hours=9)))>=datetime(asof.year,asof.month,asof.day,19,tzinfo=timezone(timedelta(hours=9))),"SOURCE_NOT_FINAL_WINDOW")
-    original=load_original(root)
+    asof,session=date.fromisoformat(a.asof),date.fromisoformat(a.session)
+    validate_seed(seed,asof,session)
+    need(datetime.now(JST)>=datetime(asof.year,asof.month,asof.day,19,tzinfo=JST),"SOURCE_NOT_FINAL_WINDOW")
     import yfinance as yf
-    start=(asof-timedelta(days=175)).isoformat(); end=(asof+timedelta(days=1)).isoformat()
-    observations=[]
-    for i in range(0,len(syms),16):
-        batch=syms[i:i+16]; started=original.stamp()
-        frame=original.fetch_batch(yf,batch,start,end)
-        finished=original.stamp(); available={}
-        for s in batch:
-            try: available[s]=original.ticker_rows(frame[s])
-            except (KeyError,TypeError,ValueError): available[s]=[]
-        need(any(available.values()),"VENDOR_ALL_EMPTY_STOP")
-        for s,rows in available.items():
-            observations.append(original.observation(s,a.asof,rows,"OBSERVED" if rows else "UNAVAILABLE",started,finished))
-        if i+16<len(syms): time.sleep(5)
+    need(yf.__version__==VERSION,"YFINANCE_VERSION_MISMATCH")
+    result=collect(yf,seed,asof,session)
     with out.open("x",encoding="utf-8") as fh:
-        json.dump({"seed":seed,"asOf":a.asof,"session":a.session,"observations":observations},fh,ensure_ascii=False,allow_nan=False)
-if __name__=="__main__": main()
+        json.dump(result,fh,ensure_ascii=False,allow_nan=False)
+    print("OBSERVATIONS="+str(len(result["observations"])))
+if __name__=="__main__":
+    main()

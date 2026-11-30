@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {prepare,finalize,evaluate} from './ai-score.mjs';
+const t='2026-11-30T10:00:00+09:00',now=Date.parse(t)+60000;
+const r={symbol:'1234.T',marketAsOf:t,metrics:{shortReturnPct:1,mediumReturnPct:2,longReturnPct:3,intradayReturnPct:1,volumeRatio:2},disclosure:null,board:null};
+const input={schema:'ARK_AI_EVIDENCE_V1',marketAsOf:t,orderTransmission:false,rows:[r,{...r,symbol:'5678.T',metrics:{...r.metrics,shortReturnPct:-1}}]};
+const p=prepare(input,now);const out=finalize(p,[{symbol:r.symbol,numeric:48,disclosure:null,board:null,reason:'fixture'}]);assert.equal(out[0].score,80);assert.equal(out[0].provisional,true);assert.equal(out[1].rank,null);
+assert.throws(()=>finalize(p,[{symbol:r.symbol,numeric:61,disclosure:null,board:null,reason:''}]),/POINTS/);
+assert.throws(()=>finalize(p,[{symbol:r.symbol,numeric:48,disclosure:15,board:null,reason:''}]),/POINTS/);
+assert.throws(()=>prepare({...input,rows:[r,r]},now),/SYMBOL/);
+assert.throws(()=>prepare(input,Date.parse(t)-1),/MARKET_TIME/);
+let calls=0;
+const result=await evaluate(input,{key:'fixture',model:'fixture',now,fetcher:async(url,options)=>{calls++;assert.equal(url,'https://api.openai.com/v1/responses');const body=JSON.parse(options.body);assert.equal(body.text.format.strict,true);assert.equal(JSON.parse(body.input).rows.length,1);return {ok:true,json:async()=>({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({rows:[{symbol:r.symbol,numeric:48,disclosure:null,board:null,reason:'fixture'}]})}]}]})}}});
+assert.equal(calls,1);assert.equal(result.rows[0].score,80);
+console.log('AI score contract mock tests PASS; zero paid requests');

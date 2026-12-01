@@ -35,7 +35,7 @@ export function prepare(input,now=Date.now()){
 }
 const eligible=r=>r.hasNumeric||r.hasBoard||r.hasIR;
 export const SLOTS=['08:50','09:05','09:30','10:00','11:00','12:35','13:00','14:00'];
-export function activeSlot(jst){const hm=jst.slice(11,16);return hm<'08:50'||hm>='15:30'?null:SLOTS.filter(x=>x<=hm).at(-1)??null}
+export function activeSlot(jst){const hm=jst.slice(11,16);return hm<'08:30'||hm>='15:30'?null:SLOTS.filter(x=>x<=hm).at(-1)??SLOTS[0]}
 export function carryMorning(result,morning){
  const by=new Map((morning?.rows??[]).map(r=>[r.symbol,r]));
  return {...result,rows:result.rows.map(r=>{const old=by.get(r.symbol),c={numeric:r.components.numeric,board:old?.components?.board??null,disclosure:old?.components?.disclosure??null},irStatus=old?.irStatus??'UNKNOWN',coverage=(c.numeric===null?0:60)+(c.board===null?0:40),base=coverage?Math.round(100*((c.numeric??0)+(c.board??0))/coverage):null,bonus=c.disclosure??0;return {...r,components:c,coverage,base,bonus,score:base===null&&c.disclosure===null?null:(base??0)+bonus,irStatus,provisional:coverage<100||irStatus==='UNKNOWN',gap:r.gap}})};

@@ -149,7 +149,7 @@ def collect_metrics(yf,seed,req):
     if session!=now.date() or now.hour<8 or now.hour>=16: raise ValueError("AI_SESSION")
     symbols=req["symbols"]
     if not isinstance(symbols,list) or not 1<=len(symbols)<=4 or len(set(symbols))!=len(symbols) or not all(s in syms for s in symbols): raise ValueError("AI_SCOPE")
-    morning=req.get("slot")=="08:50"
+    morning=now.hour<9
     out=[]
     for i,s in enumerate(symbols):
         out.append({"symbol":s,"metrics":metrics_for(yf.Ticker(s),asof,session,morning)})

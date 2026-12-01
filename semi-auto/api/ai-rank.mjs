@@ -1,4 +1,4 @@
-import {evaluate,prepare,POLICY,SLOTS,activeSlot,carryMorning,AI_BATCH_SIZE,batchSymbols,appendBatch} from '../ai-score.mjs';
+import {evaluate,prepare,POLICY,SLOTS,activeSlot,carryMorning,AI_BATCH_SIZE,batchSymbols,resolveBatchIndex,appendBatch} from '../ai-score.mjs';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
@@ -32,7 +32,7 @@ export default async function handler(req,res){
  if(req.method==='GET'){
   const session=req.query?.session;if(!day(session))throw Error('BAD_SESSION');const selection=await scopeFor(session,today,req.query?.fallback==='1');
   if(!selection)return res.status(200).json({saved:null,slot:null,enabled,ready:false,serverTime:now});
-  const all=await Promise.all(SLOTS.map(s=>read(pathFor(session,s))));const history=all.filter(x=>match(x,selection));const baseline=new Set(history.flatMap(x=>x.fullSymbols??(x.fullEvaluation===true||x.slot==='08:50'?x.rows.map(r=>r.symbol):[])));const current=history.find(x=>x.slot===slot);return res.status(200).json({saved:history.at(-1)??null,history:history.map(x=>({slot:x.slot,savedAt:x.savedAt,usage:x.usage,complete:x.complete!==false})),slot:session===today?slot:null,enabled,scope:publicScope(selection),fullEvaluationNeeded:selection.selected.some(s=>!baseline.has(s)),ready:session===today,serverTime:now,asOf:selection.asOf,completed:history.filter(x=>x.complete!==false).map(x=>x.slot),nextBatch:current?.complete===false?current.batchCount:0,batchSize:AI_BATCH_SIZE});
+  const all=await Promise.all(SLOTS.map(s=>read(pathFor(session,s))));const history=all.filter(x=>match(x,selection));const baseline=new Set(history.flatMap(x=>x.fullSymbols??(x.fullEvaluation===true||x.slot==='08:50'?x.rows.map(r=>r.symbol):[])));const current=history.find(x=>x.slot===slot);return res.status(200).json({saved:history.at(-1)??null,history:history.map(x=>({slot:x.slot,savedAt:x.savedAt,usage:x.usage,complete:x.complete!==false})),slot:session===today?slot:null,enabled,scope:publicScope(selection),fullEvaluationNeeded:selection.selected.some(s=>!baseline.has(s)),ready:session===today,serverTime:now,asOf:selection.asOf,completed:history.filter(x=>x.complete!==false).map(x=>x.slot),nextBatch:current?.complete===false?current.batchCount:0,batchSize:AI_BATCH_SIZE,protocol:'ARK_AI_BATCH_4_V2'});
  }
  if(req.method!=='POST')return res.status(405).json({error:'METHOD'});
  if(!enabled)return res.status(503).json({error:'AI_RANK_NOT_ENABLED'});
@@ -41,8 +41,7 @@ export default async function handler(req,res){
  if(!input||JSON.stringify(input).length>200000||!Array.isArray(input.rows)||!slot||!SLOTS.includes(requestedSlot)||typeof started!=='string'||started.slice(0,10)!==today||activeSlot(started)!==requestedSlot||!Number.isFinite(Date.parse(started))||Date.parse(started)>Date.now()||Date.now()-Date.parse(started)>15*60000||input.marketAsOf?.slice(0,10)!==today||Date.parse(input.marketAsOf)<Date.parse(started))throw Error('INPUT_OR_SLOT_INVALID');
  const selection=await scopeFor(today,today,input.scopeKind==='PC_FALLBACK');
  if(!selection||input.selectionHash!==selection.chartPlanSha256)throw Error('DAILY_SCOPE_MISMATCH');
- const index=input.batchIndex,expected=batchSymbols(selection.selected,index);
- if(input.rows.length!==expected.length||!input.rows.every((r,i)=>r.symbol===expected[i]))throw Error('DAILY_SCOPE_MISMATCH');
+ const index=resolveBatchIndex(selection.selected,input.rows,input.batchIndex),expected=batchSymbols(selection.selected,index);
  const path=pathFor(today,requestedSlot),old=await read(path);
  if(old&&!match(old,selection))throw Error('SLOT_ALREADY_USED');
  if(old&&old.complete!==false)return res.status(200).json(old);
@@ -70,5 +69,5 @@ export default async function handler(req,res){
  await put(path,saved,!!old);
  console.info((saved.complete?'ARK_AI_SLOT_SAVED ':'ARK_AI_BATCH_SAVED ')+JSON.stringify({session:today,slot:requestedSlot,batch:index,usage:saved.usage,rows:saved.rows.length,apiCalls:saved.apiCalls}));
  return res.status(200).json(saved);
- }catch(e){return res.status(400).json({error:/^[A-Z0-9_]{1,80}$/.test(e.message)?e.message:'AI_EVALUATION_FAILED'});}
+ }catch(e){const error=/^[A-Z0-9_]{1,80}$/.test(e.message)?e.message:'AI_EVALUATION_FAILED';console.warn('ARK_AI_REQUEST_STOP '+JSON.stringify({method:req.method,error}));return res.status(400).json({error});}
 }

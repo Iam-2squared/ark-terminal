@@ -36,6 +36,16 @@ export function prepare(input,now=Date.now()){
 const eligible=r=>r.hasNumeric||r.hasBoard||r.hasIR;
 export const AI_BATCH_SIZE=4;
 export function batchSymbols(symbols,index){if(!Number.isInteger(index)||index<0||index>=Math.ceil(symbols.length/AI_BATCH_SIZE))throw Error('BAD_BATCH_INDEX');return symbols.slice(index*AI_BATCH_SIZE,(index+1)*AI_BATCH_SIZE)}
+export function resolveBatchIndex(selected,rows,index){
+ if(!Array.isArray(rows)||rows.length<1)throw Error('AI_BATCH_EMPTY');
+ if(rows.length>AI_BATCH_SIZE)throw Error('AI_CLIENT_RELOAD_REQUIRED');
+ const first=selected.indexOf(rows[0]?.symbol),derived=first/AI_BATCH_SIZE;
+ if(!Number.isInteger(derived)||derived<0)throw Error('DAILY_SCOPE_MISMATCH');
+ const expected=batchSymbols(selected,derived);
+ if(expected.length!==rows.length||!rows.every((r,i)=>r?.symbol===expected[i]))throw Error('DAILY_SCOPE_MISMATCH');
+ if(index!==undefined&&index!==null&&index!==derived)throw Error('BATCH_INDEX_MISMATCH');
+ return derived;
+}
 export function appendBatch(old,result,selected,index){const prefix=index*AI_BATCH_SIZE,expected=batchSymbols(selected,index);if((old?.rows?.length??0)!==prefix||result.rows.length!==expected.length||!result.rows.every((r,i)=>r.symbol===expected[i]))throw Error('AI_BATCH_COVERAGE');const rows=[...(old?.rows??[]),...result.rows.map(r=>({...r,marketAsOf:result.marketAsOf}))];const sum=(k)=>Number.isFinite(old?.usage?.[k])&&Number.isFinite(result.usage?.[k])?old.usage[k]+result.usage[k]:!old&&Number.isFinite(result.usage?.[k])?result.usage[k]:null;return {...result,rows,batchCount:index+1,complete:rows.length===selected.length,apiCalls:(old?.apiCalls??0)+result.apiCalls,usage:{inputTokens:sum('inputTokens'),outputTokens:sum('outputTokens')},fullEvaluation:!!old?.fullEvaluation||!!result.fullEvaluation,fullSymbols:[...(old?.fullSymbols??[]),...(result.fullEvaluation?result.rows.map(r=>r.symbol):[])]}}
 export const SLOTS=['08:50','09:05','09:30','10:00','11:00','12:35','13:00','14:00'];
 export function activeSlot(jst){const hm=jst.slice(11,16);return hm<'08:30'||hm>='15:30'?null:SLOTS.filter(x=>x<=hm).at(-1)??SLOTS[0]}

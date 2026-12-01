@@ -8,3 +8,5 @@ assert.equal(quoteGap({...q,kind:'CURRENT',marketTime:'2026-12-01T09:05:00+09:00
 assert.equal(quoteGap({...q,kind:"CURRENT",marketTime:"2026-12-01T09:05:00+09:00",rangeDate:"2026-11-27",openPrice:105,previousHigh:104,previousLow:90,gap:"UP"},"2026-12-01","2026-11-30"),null);
 
 assert.equal(sameSymbols(['1234.T','5678.T'],['1234.T','5678.T']),true);assert.equal(sameSymbols(['1234.T','5678.T'],['5678.T','1234.T']),false);
+
+const partialData={...data,complete:false,rows:[data.rows[1]]};assert.equal(verifiedScores(partialData,selection).size,1);assert.equal(verifiedScores({...partialData,rows:[data.rows[0]]},selection).size,0);

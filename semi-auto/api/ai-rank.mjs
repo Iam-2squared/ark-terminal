@@ -1,4 +1,4 @@
-import {evaluate,prepare,POLICY,SLOTS,activeSlot,carryMorning} from '../ai-score.mjs';
+import {evaluate,prepare,POLICY,SLOTS,activeSlot,carryMorning,AI_BATCH_SIZE,batchSymbols,appendBatch} from '../ai-score.mjs';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
@@ -32,25 +32,43 @@ export default async function handler(req,res){
  if(req.method==='GET'){
   const session=req.query?.session;if(!day(session))throw Error('BAD_SESSION');const selection=await scopeFor(session,today,req.query?.fallback==='1');
   if(!selection)return res.status(200).json({saved:null,slot:null,enabled,ready:false,serverTime:now});
-  const all=await Promise.all(SLOTS.map(s=>read(pathFor(session,s))));const history=all.filter(x=>match(x,selection));const baseline=history.find(x=>x.fullEvaluation===true||x.slot==='08:50');return res.status(200).json({saved:history.at(-1)??null,history:history.map(x=>({slot:x.slot,savedAt:x.savedAt,usage:x.usage})),slot:session===today?slot:null,enabled,scope:publicScope(selection),fullEvaluationNeeded:!baseline,ready:session===today,serverTime:now,asOf:selection.asOf,completed:history.map(x=>x.slot)});
+  const all=await Promise.all(SLOTS.map(s=>read(pathFor(session,s))));const history=all.filter(x=>match(x,selection));const baseline=new Set(history.flatMap(x=>x.fullSymbols??(x.fullEvaluation===true||x.slot==='08:50'?x.rows.map(r=>r.symbol):[])));const current=history.find(x=>x.slot===slot);return res.status(200).json({saved:history.at(-1)??null,history:history.map(x=>({slot:x.slot,savedAt:x.savedAt,usage:x.usage,complete:x.complete!==false})),slot:session===today?slot:null,enabled,scope:publicScope(selection),fullEvaluationNeeded:selection.selected.some(s=>!baseline.has(s)),ready:session===today,serverTime:now,asOf:selection.asOf,completed:history.filter(x=>x.complete!==false).map(x=>x.slot),nextBatch:current?.complete===false?current.batchCount:0,batchSize:AI_BATCH_SIZE});
  }
  if(req.method!=='POST')return res.status(405).json({error:'METHOD'});
  if(!enabled)return res.status(503).json({error:'AI_RANK_NOT_ENABLED'});
  const input=typeof req.body==='string'?JSON.parse(req.body):req.body;
  const started=input?.startedAt,requestedSlot=input?.slot;
  if(!input||JSON.stringify(input).length>200000||!Array.isArray(input.rows)||!slot||!SLOTS.includes(requestedSlot)||typeof started!=='string'||started.slice(0,10)!==today||activeSlot(started)!==requestedSlot||!Number.isFinite(Date.parse(started))||Date.parse(started)>Date.now()||Date.now()-Date.parse(started)>15*60000||input.marketAsOf?.slice(0,10)!==today||Date.parse(input.marketAsOf)<Date.parse(started))throw Error('INPUT_OR_SLOT_INVALID');
- const selection=await scopeFor(today,today,input.scopeKind==='PC_FALLBACK');if(!selection||input.selectionHash!==selection.chartPlanSha256||input.rows.length!==selection.selected.length||new Set(input.rows.map(r=>r.symbol)).size!==selection.selected.length||!input.rows.every(r=>selection.selected.includes(r.symbol)))throw Error('DAILY_SCOPE_MISMATCH');
- const path=pathFor(today,requestedSlot),old=await read(path);if(match(old,selection))return res.status(200).json(old);if(old)throw Error('SLOT_ALREADY_USED');
- const history=await Promise.all(SLOTS.map(s=>read(pathFor(today,s))));
- const morning=history.find(x=>match(x,selection)&&(x.fullEvaluation===true||x.slot==='08:50'))??null;
- const numericOnly=!!morning;
+ const selection=await scopeFor(today,today,input.scopeKind==='PC_FALLBACK');
+ if(!selection||input.selectionHash!==selection.chartPlanSha256)throw Error('DAILY_SCOPE_MISMATCH');
+ const index=input.batchIndex,expected=batchSymbols(selection.selected,index);
+ if(input.rows.length!==expected.length||!input.rows.every((r,i)=>r.symbol===expected[i]))throw Error('DAILY_SCOPE_MISMATCH');
+ const path=pathFor(today,requestedSlot),old=await read(path);
+ if(old&&!match(old,selection))throw Error('SLOT_ALREADY_USED');
+ if(old&&old.complete!==false)return res.status(200).json(old);
+ const next=old?.batchCount??0;
+ if(index<next)return res.status(200).json(old);
+ if(index!==next)throw Error('BATCH_OUT_OF_ORDER');
+ if(!old&&await read(path+'.claim'))throw Error('LEGACY_SLOT_LOCKED');
+ const history=await Promise.all(SLOTS.slice(0,SLOTS.indexOf(requestedSlot)).map(s=>read(pathFor(today,s))));
+ const baseline=new Map();
+ for(const x of history.filter(x=>match(x,selection))){const full=new Set(x.fullSymbols??(x.fullEvaluation===true||x.slot==='08:50'?x.rows.map(r=>r.symbol):[]));for(const r of x.rows)if(full.has(r.symbol)&&!baseline.has(r.symbol))baseline.set(r.symbol,r)}
+ const numericOnly=expected.every(s=>baseline.has(s));
  const safe=numericOnly?{...input,rows:input.rows.map(r=>({...r,board:null,disclosure:null}))}:input;
  prepare(safe);
- // A non-overwritable claim limits paid execution to one attempt per trading-day slot.
- try{await put(path+'.claim',{selectionHash:selection.chartPlanSha256,at:now})}catch{throw Error('SLOT_LOCKED_OR_STORAGE_ERROR')}
- let result=await evaluate(safe,{key:process.env.OPENAI_API_KEY,model:'gpt-6-luna',numericOnly});
- if(numericOnly)result=carryMorning(result,match(morning,selection)?morning:null);
- const saved={...result,slot:requestedSlot,scopeKind:selection.scopeKind,sourceSession:selection.sourceSession,fullEvaluation:!numericOnly,selectionHash:selection.chartPlanSha256,savedAt:new Date().toISOString()};
- await put(path,saved);console.info('ARK_AI_SLOT_SAVED '+JSON.stringify({session:today,slot:requestedSlot,usage:saved.usage,rows:saved.rows.length,apiCalls:saved.apiCalls}));return res.status(200).json(saved);
+ const batchPath=path+'.batch-'+index;
+ let result=await read(batchPath);
+ if(result&&!match(result,selection))throw Error('SLOT_ALREADY_USED');
+ if(!result){
+   try{await put(batchPath+'.claim',{selectionHash:selection.chartPlanSha256,at:now})}catch{throw Error('BATCH_LOCKED_OR_STORAGE_ERROR')}
+   result=await evaluate(safe,{key:process.env.OPENAI_API_KEY,model:'gpt-6-luna',numericOnly});
+   if(numericOnly)result=carryMorning(result,{rows:[...baseline.values()]});
+   result={...result,slot:requestedSlot,scopeKind:selection.scopeKind,sourceSession:selection.sourceSession,fullEvaluation:!numericOnly,selectionHash:selection.chartPlanSha256,savedAt:new Date().toISOString()};
+   await put(batchPath,result);
+ }
+ const saved=appendBatch(old,result,selection.selected,index);
+ await put(path,saved,!!old);
+ console.info((saved.complete?'ARK_AI_SLOT_SAVED ':'ARK_AI_BATCH_SAVED ')+JSON.stringify({session:today,slot:requestedSlot,batch:index,usage:saved.usage,rows:saved.rows.length,apiCalls:saved.apiCalls}));
+ return res.status(200).json(saved);
  }catch(e){return res.status(400).json({error:/^[A-Z0-9_]{1,80}$/.test(e.message)?e.message:'AI_EVALUATION_FAILED'});}
 }
